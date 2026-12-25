@@ -6,6 +6,7 @@ use clap::{ArgAction, Parser, Subcommand};
 use crate::commands::clean::{run_clean, CleanArgs};
 use crate::commands::config::{run_config, ConfigCommand};
 use crate::commands::convert::{run_img, run_webp, ImgArgs, WebpArgs};
+use crate::commands::dedupe::{run_dedupe, DedupeArgs};
 use crate::commands::rename::{run_rename, RenameCommand};
 use crate::commands::restore::{run_restore, RestoreArgs};
 use crate::commands::video::{run_video, VideoArgs};
@@ -53,6 +54,8 @@ pub enum Commands {
     Video(VideoArgs),
     /// Move original images or videos to an icli_archive folder when a converted copy already exists.
     Clean(CleanArgs),
+    /// Find duplicate images or videos by BLAKE3 hash and archive extras to icli_archive.
+    Dedupe(DedupeArgs),
     /// Restore archived originals from icli_archive (or legacy safe_to_delete).
     Restore(RestoreArgs),
     /// Rename images or videos sequentially, with random IDs, strip suffixes, or undo the last batch.
@@ -70,6 +73,7 @@ pub fn run(cli: Cli) -> Result<()> {
         Commands::Webp(args) => run_webp(args, json),
         Commands::Video(args) => run_video(args, json),
         Commands::Clean(args) => run_clean(args, json),
+        Commands::Dedupe(args) => run_dedupe(args, json),
         Commands::Restore(args) => run_restore(args, json),
         Commands::Rename(cmd) => run_rename(cmd, json),
         Commands::Config(cmd) => run_config(cmd, json),

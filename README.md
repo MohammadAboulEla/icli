@@ -5,8 +5,10 @@ A clean, fast, multi-purpose personal CLI toolkit written in Rust for image conv
 ## Features
 
 - **Image conversion:** Multi-threaded batch conversion (`rayon` by default, tunable via `-j` / `--jobs`), automatic EXIF orientation correction, JPG/PNG/WEBP output, and true `--lossless` WEBP via `libwebp`.
-- **Video compression & trimming (`ffmpeg`):** Profiles (`tiny`, `small`, `fast`, `balanced`, `high`), flexible trimming (`--trim`, `--from`/`--to`, `-t`), automatic even-dimension rounding for `libx264` + `yuv420p`, downscale-only `--scale`, instant stream-copy audio removal (`-m` / `--mute`), and MP4 metadata tags (`icli_compressed=1`, `icli_muted=1`) with `--force` override.
-- **Safe cleanup (`icli_archive`):** `-c` / `--clear-original` and `icli clean` move superseded originals (images, videos, or rename logs) into an `icli_archive` folder (legacy `safe_to_delete` is also recognized) without permanently deleting them.
+- **Video compression & trimming (`ffmpeg`):** Default `hevc` (H.265) with `--hw auto` (NVENC GPU acceleration with automatic CPU fallback), plus `--codec h264` and `--codec av1`. Profiles (`tiny`, `small`, `fast`, `balanced`, `high`), flexible trimming (`--trim`, `--from`/`--to`, `-t`), automatic even-dimension rounding, downscale-only `--scale`, instant stream-copy audio removal (`-m` / `--mute`), `ffprobe`-backed metadata tags (`icli_compressed=1`, `icli_muted=1`) with `--force` override, and Ctrl+C temp-file cleanup.
+- **Persistent config (`icli config`):** Store defaults in `%APPDATA%\icli\config.toml` (`ICLI_CONFIG` override supported), with `list`, `get`, `set`, `unset`, `reset`, `path`, and `edit`.
+- **Safe cleanup & deduplication (`icli_archive`):** `-c` / `--clear-original`, `icli clean`, and `icli dedupe` (3-stage size + partial/full BLAKE3 hashing) move superseded originals or duplicates into `icli_archive` atomically without permanently deleting or overwriting existing files.
+- **Machine-readable output (`--json`):** Global flag on every command that disables colors and progress bars and prints structured JSON.
 - **Restore & swap (`icli restore`):** Restore archived originals from `icli_archive` (or legacy `safe_to_delete`), appending `_original` on name conflicts or using `--swap` to trade originals back with converted/compressed copies.
 - **Collision-safe renaming:** Sequential (`seq`), random (`random`), and suffix stripping (`strip`) across `images`, `videos`, or `all` via `--type` / `-t`, with multi-step undo history (`.icli_rename_log.json`).
 - **Windows integration & UX:** Native File Explorer selection lookup (`-s` / `--selected`) via COM, progress bars (`indicatif`), `--dry-run` previews, and `--stats` size-savings reports.
@@ -44,7 +46,25 @@ icli video input --from 1:10 --to 2:05                 # Trim using MM:SS timest
 icli video input -t 42 -p small                        # Trim first 42s with faster preset
 icli video -a -r -o ./out -c --stats                   # Compress all recursively and move originals
 icli video input --scale 720 --dry-run                 # Preview the ffmpeg command without running
+icli video input --codec h264                          # Force H.264 for maximum compatibility
+icli video -a --codec av1 --hw cpu                     # Encode AV1 on CPU (libsvtav1)
 icli video -a --force                                  # Re-process even if already tagged/suffixed
+
+# Deduplicate (archive duplicate copies to icli_archive)
+icli dedupe --dry-run                                  # Preview duplicate images in current folder
+icli dedupe -d ./photos -r -t all --stats              # Archive duplicates recursively across media
+icli dedupe --keep newest                              # Keep newest copy in each duplicate group
+
+# Persistent defaults (config.toml)
+icli config list                                       # Show all keys, values, and sources
+icli config set video.profile small                    # Save default video profile
+icli config set video.codec h264                       # Save default video codec
+icli config unset video.profile                        # Revert a key to built-in default
+icli config path                                       # Print config.toml location
+icli config edit                                       # Open config.toml in default editor
+
+# Global JSON output
+icli img -a --dry-run --json                           # Structured JSON output for scripts
 
 # Clean (move superseded files to icli_archive)
 icli clean --dry-run                                   # Preview images that already have .webp copies
