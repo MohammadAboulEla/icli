@@ -6,6 +6,7 @@ use icli::cli::Cli;
 use icli::help::render_help_for_args;
 
 fn main() {
+    icli::core::cancel::install_ctrlc_handler();
     let raw_args: Vec<String> = std::env::args().collect();
 
     let cli = match Cli::try_parse_from(&raw_args) {
@@ -19,7 +20,12 @@ fn main() {
         },
     };
 
-    if let Err(err) = icli::cli::run(cli) {
+    let result = icli::cli::run(cli);
+    if icli::core::cancel::is_cancelled() {
+        eprintln!("{} Operation cancelled by user.", "Cancelled:".yellow().bold());
+        std::process::exit(130);
+    }
+    if let Err(err) = result {
         eprintln!("{} {err}", "Error:".red().bold());
         std::process::exit(1);
     }

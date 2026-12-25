@@ -14,6 +14,7 @@ use indicatif::{ProgressBar, ProgressStyle};
 use rayon::prelude::*;
 
 use crate::config::{resolve_spec, FormatSpec, TargetFormat};
+use crate::core::cancel::{is_cancelled, TempFileGuard};
 use crate::core::files::list_images;
 use crate::core::safe_delete::{move_many_to_safe_delete, move_to_safe_delete};
 
@@ -166,6 +167,7 @@ fn write_atomic(target: &Path, bytes: &[u8]) -> Result<()> {
     let pid = std::process::id();
     let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let temp = target.with_file_name(format!(".{file_name}.{pid}.{seq}.part"));
+    let mut guard = TempFileGuard::new(temp.clone());
 
     let mut file = File::options()
         .write(true)
@@ -176,9 +178,10 @@ fn write_atomic(target: &Path, bytes: &[u8]) -> Result<()> {
     drop(file);
 
     if let Err(err) = written.and_then(|_| fs::rename(&temp, target)) {
-        let _ = fs::remove_file(&temp);
+        drop(guard);
         return Err(err).with_context(|| format!("Failed to write '{}'", target.display()));
     }
+    guard.disarm();
     Ok(())
 }
 
@@ -409,6 +412,19 @@ fn run_parallel_tasks(
             .par_iter()
             .zip(collisions.par_iter())
             .map(|((source, per_file_out), &collides)| {
+                if is_cancelled() {
+                    if let Some(pb) = &progress {
+                        pb.inc(1);
+                    }
+                    return FileConversionResult {
+                        source: source.clone(),
+                        target: None,
+                        status: ConversionStatus::Skipped,
+                        message: "cancelled".to_string(),
+                        source_bytes: 0,
+                        target_bytes: 0,
+                    };
+                }
                 if collides {
                     if let Some(pb) = &progress {
                         pb.inc(1);

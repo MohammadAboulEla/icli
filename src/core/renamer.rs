@@ -12,6 +12,7 @@ use serde_json::Value;
 use walkdir::WalkDir;
 
 use crate::config::{MediaType, LEGACY_RENAME_LOG_FILENAME, RENAME_LOG_FILENAME};
+use crate::core::cancel::TempFileGuard;
 use crate::core::files::{ensure_directory, list_images, list_media, list_videos};
 use crate::core::safe_delete::is_safe_delete_dir_name;
 
@@ -183,7 +184,7 @@ fn execute_two_phase_renames(
     let token: u32 = OsRng.gen();
     let token_hex = format!("{token:08x}");
 
-    let mut staged: Vec<(PathBuf, PathBuf, PathBuf)> = Vec::new();
+    let mut staged: Vec<(PathBuf, PathBuf, PathBuf, TempFileGuard)> = Vec::new();
     let mut outcomes: Vec<RenameOp> = Vec::new();
     let mut succeeded: Vec<(PathBuf, PathBuf)> = Vec::new();
 
@@ -195,7 +196,10 @@ fn execute_two_phase_renames(
             .unwrap_or_default();
         let temp_path = source.with_file_name(format!(".icli_tmp_{token_hex}_{file_name}"));
         match fs::rename(&source, &temp_path) {
-            Ok(()) => staged.push((source, temp_path, target)),
+            Ok(()) => {
+                let guard = TempFileGuard::new(temp_path.clone());
+                staged.push((source, temp_path, target, guard));
+            }
             Err(err) => outcomes.push(RenameOp {
                 source,
                 target,
@@ -206,9 +210,10 @@ fn execute_two_phase_renames(
     }
 
     // Phase 2: move each staged file to its final destination without overwriting
-    for (source, temp_path, target) in staged {
+    for (source, temp_path, target, mut guard) in staged {
         if target.exists() {
             let _ = fs::rename(&temp_path, &source);
+            guard.disarm();
             outcomes.push(RenameOp {
                 source,
                 target,
@@ -220,6 +225,7 @@ fn execute_two_phase_renames(
 
         match fs::rename(&temp_path, &target) {
             Ok(()) => {
+                guard.disarm();
                 succeeded.push((source.clone(), target.clone()));
                 outcomes.push(RenameOp {
                     source,
@@ -230,6 +236,7 @@ fn execute_two_phase_renames(
             }
             Err(err) => {
                 let _ = fs::rename(&temp_path, &source);
+                guard.disarm();
                 outcomes.push(RenameOp {
                     source,
                     target,

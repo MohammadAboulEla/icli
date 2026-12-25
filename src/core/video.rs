@@ -4,19 +4,23 @@ use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
+use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use indicatif::{ProgressBar, ProgressStyle};
 use rayon::prelude::*;
 
 use crate::config::{VideoProfile, VALID_FFMPEG_PRESETS};
+use crate::core::cancel::{is_cancelled, TempFileGuard};
 use crate::core::converter::ConversionStatus;
 use crate::core::files::list_videos;
 use crate::core::safe_delete::move_to_safe_delete;
 
 static VIDEO_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+static FFPROBE_AVAILABLE: OnceLock<bool> = OnceLock::new();
 
 const ICLI_COMPRESSED_TAG_KEY: &str = "icli_compressed";
 const ICLI_MUTED_TAG_KEY: &str = "icli_muted";
@@ -32,7 +36,51 @@ fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
     !needle.is_empty() && haystack.windows(needle.len()).any(|w| w == needle)
 }
 
-/// Inspect head and tail metadata regions of an MP4/M4V/MOV file for `icli_*` tags.
+fn is_ffprobe_available() -> bool {
+    *FFPROBE_AVAILABLE.get_or_init(|| {
+        Command::new("ffprobe")
+            .arg("-version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    })
+}
+
+fn probe_icli_tags(path: &Path) -> Option<IcliVideoTags> {
+    if !is_ffprobe_available() {
+        return None;
+    }
+    let output = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format_tags=icli_compressed,icli_muted",
+            "-of",
+            "json",
+        ])
+        .arg(path)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    let tags_obj = parsed.get("format")?.get("tags")?.as_object()?;
+    let mut tags = IcliVideoTags::default();
+    for (k, v) in tags_obj {
+        let is_one = v.as_str().is_some_and(|s| s.trim() == "1");
+        if k.eq_ignore_ascii_case(ICLI_COMPRESSED_TAG_KEY) && is_one {
+            tags.compressed = true;
+        } else if k.eq_ignore_ascii_case(ICLI_MUTED_TAG_KEY) && is_one {
+            tags.muted = true;
+        }
+    }
+    Some(tags)
+}
+
+/// Inspect an MP4/M4V/MOV file for `icli_*` tags using `ffprobe`, falling back to a byte-window scan.
 pub fn read_icli_video_tags(path: &Path) -> IcliVideoTags {
     let is_mp4_family = path
         .extension()
@@ -41,6 +89,15 @@ pub fn read_icli_video_tags(path: &Path) -> IcliVideoTags {
     if !is_mp4_family {
         return IcliVideoTags::default();
     }
+
+    if let Some(probed) = probe_icli_tags(path) {
+        return probed;
+    }
+
+    read_icli_video_tags_bytes(path)
+}
+
+fn read_icli_video_tags_bytes(path: &Path) -> IcliVideoTags {
 
     let Ok(mut file) = File::open(path) else {
         return IcliVideoTags::default();
@@ -610,15 +667,54 @@ fn run_ffmpeg_to_target(
 
     let args = build_ffmpeg_args(source, temp_path, opts).map_err(|err| err.to_string())?;
 
-    let output = Command::new("ffmpeg")
+    let mut guard = TempFileGuard::new(temp_path.to_path_buf());
+    let mut child = Command::new("ffmpeg")
         .args(&args)
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|err| format!("Failed to run ffmpeg: {err}"))?;
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let stderr_handle = child.stderr.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            buf
+        })
+    });
+
+    let status = loop {
+        if is_cancelled() {
+            let _ = child.kill();
+            let _ = child.wait();
+            if let Some(handle) = stderr_handle {
+                let _ = handle.join();
+            }
+            return Err("cancelled".to_string());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(err) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                if let Some(handle) = stderr_handle {
+                    let _ = handle.join();
+                }
+                return Err(format!("Failed waiting for ffmpeg: {err}"));
+            }
+        }
+    };
+
+    let stderr_bytes = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
         return Err(if stderr.is_empty() {
-            format!("ffmpeg exited with status {}", output.status)
+            format!("ffmpeg exited with status {status}")
         } else {
             stderr
         });
@@ -631,6 +727,7 @@ fn run_ffmpeg_to_target(
 
     fs::rename(temp_path, target)
         .map_err(|err| format!("Failed to finalize output file: {err}"))?;
+    guard.disarm();
 
     Ok(fs::metadata(target).map(|m| m.len()).unwrap_or(0))
 }
@@ -789,6 +886,12 @@ pub fn compress_files(
         files
             .iter()
             .map(|src| {
+                if is_cancelled() {
+                    if let Some(pb) = &progress {
+                        pb.inc(1);
+                    }
+                    return VideoFileResult::skipped(src, None, "cancelled", 0);
+                }
                 if let Some(pb) = &progress {
                     if let Some(name) = src.file_name().and_then(|n| n.to_str()) {
                         pb.set_message(truncate_progress_label(name, progress_name_budget()));
@@ -810,6 +913,12 @@ pub fn compress_files(
             files
                 .par_iter()
                 .map(|src| {
+                    if is_cancelled() {
+                        if let Some(pb) = &progress {
+                            pb.inc(1);
+                        }
+                        return VideoFileResult::skipped(src, None, "cancelled", 0);
+                    }
                     let res = compress_one(src, opts, root_dir);
                     if let Some(pb) = &progress {
                         pb.inc(1);
