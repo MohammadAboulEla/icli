@@ -6,27 +6,22 @@ use anyhow::{bail, Result};
 use clap::Args;
 use owo_colors::OwoColorize;
 
-use crate::config::{DEFAULT_JPG_QUALITY, DEFAULT_WEBP_QUALITY};
+use crate::config::DEFAULT_WEBP_QUALITY;
 use crate::core::converter::{
     convert_directory, convert_files, convert_image, BatchConversionResult, ConversionStatus,
     ConvertOptions, FileConversionResult,
 };
 use crate::core::explorer::get_selected_files;
 use crate::core::files::resolve_image_path;
+use crate::ui::{file_name, print_failed_files, print_savings};
 
-const CONVERT_EXAMPLES: &str = "\
+const IMG_EXAMPLES: &str = "\
 Examples:
-  icli convert webp                                   # Convert all images in current folder
-  icli convert jpg -n photo -q 90                     # Convert one image with quality 90
-  icli convert webp -s -q 100                         # Convert selected file(s) in Explorer
-  icli convert webp -d ./photos -o ./out -r --dry-run # Preview recursive batch conversion";
-
-const JPG_EXAMPLES: &str = "\
-Examples:
-  icli jpg photo                        # Convert photo.* in current folder to JPG
-  icli jpg -s -q 90                     # Convert selected file(s) in Explorer
-  icli jpg -a -d ./photos -o ./out -r   # Convert all images recursively into ./out
-  icli jpg photo.png -d ./photos -q 90  # Convert a specific file with quality 90";
+  icli img photo                                # Convert photo.* to WEBP (default)
+  icli img -s -q 100                            # Convert selected file(s) in Explorer
+  icli img -a -f jpg -q 90                      # Convert all images in current folder to JPG
+  icli img -a -d ./photos -o ./out -r -c --stats # Convert recursively and archive originals
+  icli img photo -f png --dry-run               # Preview converting photo.* to PNG";
 
 const WEBP_EXAMPLES: &str = "\
 Examples:
@@ -37,63 +32,8 @@ Examples:
   icli webp photo -q 80 -d ./photos      # Convert with quality 80 in ./photos";
 
 #[derive(Debug, Args)]
-#[command(after_help = CONVERT_EXAMPLES)]
-pub struct ConvertArgs {
-    /// Target format (jpg, jpeg, webp, png).
-    pub fmt: String,
-
-    /// Single image name or stem to convert.
-    #[arg(short = 'n', long)]
-    pub name: Option<String>,
-
-    /// Convert currently selected file(s) in File Explorer.
-    #[arg(short = 's', long)]
-    pub selected: bool,
-
-    /// Directory containing images (defaults to current directory).
-    #[arg(short = 'd', long = "dir")]
-    pub directory: Option<PathBuf>,
-
-    /// Output quality (1-100).
-    #[arg(short = 'q', long)]
-    pub quality: Option<u8>,
-
-    /// Use lossless compression (WEBP only).
-    #[arg(long)]
-    pub lossless: bool,
-
-    /// Directory to write converted images.
-    #[arg(short = 'o', long = "output")]
-    pub output_dir: Option<PathBuf>,
-
-    /// Process subdirectories recursively.
-    #[arg(short = 'r', long)]
-    pub recursive: bool,
-
-    /// Move source image to an icli_archive folder after conversion.
-    #[arg(short = 'c', long = "clear-original")]
-    pub clear_original: bool,
-
-    /// Overwrite existing target files.
-    #[arg(long)]
-    pub overwrite: bool,
-
-    /// Number of worker threads for batch conversion (defaults to all CPU cores).
-    #[arg(short = 'j', long)]
-    pub jobs: Option<usize>,
-
-    /// Preview changes without writing files.
-    #[arg(long)]
-    pub dry_run: bool,
-
-    /// Show space saved after conversion.
-    #[arg(long)]
-    pub stats: bool,
-}
-
-#[derive(Debug, Args)]
-#[command(after_help = JPG_EXAMPLES)]
-pub struct JpgArgs {
+#[command(after_help = IMG_EXAMPLES)]
+pub struct ImgArgs {
     /// Image name or stem to convert.
     pub name: Option<String>,
 
@@ -105,13 +45,21 @@ pub struct JpgArgs {
     #[arg(short = 's', long)]
     pub selected: bool,
 
+    /// Target format: webp, jpg, jpeg, png.
+    #[arg(short = 'f', long = "format", default_value = "webp")]
+    pub format: String,
+
+    /// Output quality (1-100; default 90 WEBP, 95 JPG).
+    #[arg(short = 'q', long)]
+    pub quality: Option<u8>,
+
+    /// Use lossless compression (WEBP only).
+    #[arg(long)]
+    pub lossless: bool,
+
     /// Directory containing images (defaults to current directory).
     #[arg(short = 'd', long = "dir")]
     pub directory: Option<PathBuf>,
-
-    /// Output JPG quality (1-100).
-    #[arg(short = 'q', long, default_value_t = DEFAULT_JPG_QUALITY)]
-    pub quality: u8,
 
     /// Output directory.
     #[arg(short = 'o', long = "output")]
@@ -197,12 +145,6 @@ pub struct WebpArgs {
     pub stats: bool,
 }
 
-fn file_name(path: &std::path::Path) -> String {
-    path.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.display().to_string())
-}
-
 fn print_single_result(result: &FileConversionResult) {
     match result.status {
         ConversionStatus::Converted => {
@@ -255,54 +197,6 @@ fn print_batch_summary(batch: &BatchConversionResult, dry_run: bool) {
     );
 }
 
-fn format_bytes(size: u64) -> String {
-    let mut value = size as f64;
-    for unit in ["B", "KB", "MB", "GB"] {
-        if value < 1024.0 || unit == "GB" {
-            return if unit == "B" {
-                format!("{size} B")
-            } else {
-                format!("{value:.1} {unit}")
-            };
-        }
-        value /= 1024.0;
-    }
-    format!("{value:.1} GB")
-}
-
-fn print_savings(source_bytes: u64, target_bytes: u64) {
-    if source_bytes == 0 {
-        return;
-    }
-    let sizes = format!("[{} -> {}]", format_bytes(source_bytes), format_bytes(target_bytes));
-    if source_bytes >= target_bytes {
-        let diff = source_bytes - target_bytes;
-        let pct = diff as f64 / source_bytes as f64 * 100.0;
-        println!(
-            "{} {} ({pct:.1}%) {sizes}",
-            "Saved:".cyan(),
-            format_bytes(diff)
-        );
-    } else {
-        let diff = target_bytes - source_bytes;
-        let pct = diff as f64 / source_bytes as f64 * 100.0;
-        println!(
-            "{} +{} (+{pct:.1}%) {sizes}",
-            "Size increased:".yellow(),
-            format_bytes(diff)
-        );
-    }
-}
-
-fn print_failed_files(batch: &BatchConversionResult) {
-    println!("{}", "Failed files:".red().bold());
-    for result in &batch.results {
-        if result.status == ConversionStatus::Failed {
-            println!("  - {} ({})", result.source.display(), result.message);
-        }
-    }
-}
-
 fn execute_single(fmt: &str, name: &str, dir: &std::path::Path, opts: &ConvertOptions, stats: bool) -> Result<()> {
     let source = resolve_image_path(dir, name)?;
     let result = convert_image(&source, fmt, opts)?;
@@ -324,7 +218,13 @@ fn execute_selected(fmt: &str, dir: Option<&std::path::Path>, opts: &ConvertOpti
         print_savings(batch.total_source_bytes(), batch.total_target_bytes());
     }
     if batch.failed_count() > 0 {
-        print_failed_files(&batch);
+        print_failed_files(
+            batch
+                .results
+                .iter()
+                .filter(|r| r.status == ConversionStatus::Failed)
+                .map(|r| (r.source.as_path(), r.message.as_str())),
+        );
         bail!("One or more conversions failed.");
     }
     Ok(())
@@ -337,15 +237,27 @@ fn execute_batch(fmt: &str, dir: &std::path::Path, recursive: bool, opts: &Conve
         print_savings(batch.total_source_bytes(), batch.total_target_bytes());
     }
     if batch.failed_count() > 0 {
-        print_failed_files(&batch);
+        print_failed_files(
+            batch
+                .results
+                .iter()
+                .filter(|r| r.status == ConversionStatus::Failed)
+                .map(|r| (r.source.as_path(), r.message.as_str())),
+        );
         bail!("One or more conversions failed.");
     }
     Ok(())
 }
 
-pub fn run_convert(args: ConvertArgs) -> Result<()> {
-    if args.selected && args.name.is_some() {
-        bail!("Cannot use --selected together with --name.");
+pub fn run_img(args: ImgArgs) -> Result<()> {
+    let chosen = usize::from(args.name.is_some())
+        + usize::from(args.selected)
+        + usize::from(args.all_images);
+    if chosen > 1 {
+        bail!("Choose only one target: an image name, --selected, or --all.");
+    }
+    if chosen == 0 {
+        bail!("Specify an image name, --selected, or --all.");
     }
 
     let opts = ConvertOptions {
@@ -359,45 +271,15 @@ pub fn run_convert(args: ConvertArgs) -> Result<()> {
         show_progress: true,
     };
 
-    if args.selected {
-        execute_selected(&args.fmt, args.directory.as_deref(), &opts, args.stats)
-    } else if let Some(name) = args.name.as_deref() {
-        let dir = args.directory.unwrap_or_else(|| PathBuf::from("."));
-        execute_single(&args.fmt, name, &dir, &opts, args.stats)
-    } else {
-        let dir = args.directory.unwrap_or_else(|| PathBuf::from("."));
-        execute_batch(&args.fmt, &dir, args.recursive, &opts, args.stats)
-    }
-}
-
-pub fn run_jpg(args: JpgArgs) -> Result<()> {
-    let chosen = usize::from(args.name.is_some())
-        + usize::from(args.selected)
-        + usize::from(args.all_images);
-    if chosen > 1 {
-        bail!("Choose only one target: an image name, --selected, or --all.");
-    }
-
-    let opts = ConvertOptions {
-        quality: Some(args.quality),
-        lossless: false,
-        output_dir: args.output_dir,
-        dry_run: args.dry_run,
-        clear_original: args.clear_original,
-        overwrite: args.overwrite,
-        jobs: args.jobs,
-        show_progress: true,
-    };
-
     if args.all_images {
         let dir = args.directory.unwrap_or_else(|| PathBuf::from("."));
-        execute_batch("jpg", &dir, args.recursive, &opts, args.stats)
+        execute_batch(&args.format, &dir, args.recursive, &opts, args.stats)
     } else if args.selected {
-        execute_selected("jpg", args.directory.as_deref(), &opts, args.stats)
+        execute_selected(&args.format, args.directory.as_deref(), &opts, args.stats)
     } else {
         let dir = args.directory.unwrap_or_else(|| PathBuf::from("."));
-        let name = args.name.as_deref().unwrap_or("img");
-        execute_single("jpg", name, &dir, &opts, args.stats)
+        let name = args.name.as_deref().unwrap();
+        execute_single(&args.format, name, &dir, &opts, args.stats)
     }
 }
 

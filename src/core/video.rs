@@ -117,6 +117,40 @@ impl VideoFileResult {
     pub fn is_dry_run(&self) -> bool {
         self.message == "dry-run"
     }
+
+    fn failed(
+        source: &Path,
+        target: Option<PathBuf>,
+        message: impl Into<String>,
+        source_bytes: u64,
+    ) -> Self {
+        Self {
+            source: source.to_path_buf(),
+            target,
+            status: ConversionStatus::Failed,
+            message: message.into(),
+            command_preview: None,
+            source_bytes,
+            target_bytes: 0,
+        }
+    }
+
+    fn skipped(
+        source: &Path,
+        target: Option<PathBuf>,
+        message: impl Into<String>,
+        source_bytes: u64,
+    ) -> Self {
+        Self {
+            source: source.to_path_buf(),
+            target,
+            status: ConversionStatus::Skipped,
+            message: message.into(),
+            command_preview: None,
+            source_bytes,
+            target_bytes: 0,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -561,20 +595,57 @@ fn make_temp_output_path(target: &Path) -> PathBuf {
     parent.join(format!(".{name}.icli_tmp_{pid}_{seq}.mp4"))
 }
 
+fn run_ffmpeg_to_target(
+    source: &Path,
+    target: &Path,
+    temp_path: &Path,
+    opts: &VideoOptions,
+) -> std::result::Result<u64, String> {
+    if let Some(parent) = target.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|err| format!("Failed to create '{}': {err}", parent.display()))?;
+        }
+    }
+
+    let args = build_ffmpeg_args(source, temp_path, opts).map_err(|err| err.to_string())?;
+
+    let output = Command::new("ffmpeg")
+        .args(&args)
+        .output()
+        .map_err(|err| format!("Failed to run ffmpeg: {err}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            format!("ffmpeg exited with status {}", output.status)
+        } else {
+            stderr
+        });
+    }
+
+    if target.exists() && opts.overwrite {
+        fs::remove_file(target)
+            .map_err(|err| format!("Failed to replace existing target: {err}"))?;
+    }
+
+    fs::rename(temp_path, target)
+        .map_err(|err| format!("Failed to finalize output file: {err}"))?;
+
+    Ok(fs::metadata(target).map(|m| m.len()).unwrap_or(0))
+}
+
 fn compress_one(source: &Path, opts: &VideoOptions, root_dir: Option<&Path>) -> VideoFileResult {
     let source_bytes = fs::metadata(source).map(|m| m.len()).unwrap_or(0);
     let target = resolve_target_path(source, opts.output_dir.as_deref(), root_dir, &opts.suffix);
 
     if target.exists() && !opts.overwrite {
-        return VideoFileResult {
-            source: source.to_path_buf(),
-            target: Some(target),
-            status: ConversionStatus::Skipped,
-            message: "already exists (use --overwrite)".to_string(),
-            command_preview: None,
+        return VideoFileResult::skipped(
+            source,
+            Some(target),
+            "already exists (use --overwrite)",
             source_bytes,
-            target_bytes: 0,
-        };
+        );
     }
 
     if opts.dry_run {
@@ -588,115 +659,20 @@ fn compress_one(source: &Path, opts: &VideoOptions, root_dir: Option<&Path>) -> 
                 source_bytes,
                 target_bytes: 0,
             },
-            Err(err) => VideoFileResult {
-                source: source.to_path_buf(),
-                target: Some(target),
-                status: ConversionStatus::Failed,
-                message: err.to_string(),
-                command_preview: None,
-                source_bytes,
-                target_bytes: 0,
-            },
-        };
-    }
-
-    if let Some(parent) = target.parent() {
-        if !parent.as_os_str().is_empty() {
-            if let Err(err) = fs::create_dir_all(parent) {
-                let message = format!("Failed to create '{}': {err}", parent.display());
-                return VideoFileResult {
-                    source: source.to_path_buf(),
-                    target: Some(target),
-                    status: ConversionStatus::Failed,
-                    message,
-                    command_preview: None,
-                    source_bytes,
-                    target_bytes: 0,
-                };
+            Err(err) => {
+                VideoFileResult::failed(source, Some(target), err.to_string(), source_bytes)
             }
-        }
+        };
     }
 
     let temp_path = make_temp_output_path(&target);
-    let args = match build_ffmpeg_args(source, &temp_path, opts) {
-        Ok(a) => a,
-        Err(err) => {
-            return VideoFileResult {
-                source: source.to_path_buf(),
-                target: Some(target),
-                status: ConversionStatus::Failed,
-                message: err.to_string(),
-                command_preview: None,
-                source_bytes,
-                target_bytes: 0,
-            };
+    let target_bytes = match run_ffmpeg_to_target(source, &target, &temp_path, opts) {
+        Ok(bytes) => bytes,
+        Err(msg) => {
+            let _ = fs::remove_file(&temp_path);
+            return VideoFileResult::failed(source, Some(target), msg, source_bytes);
         }
     };
-
-    let output = match Command::new("ffmpeg").args(&args).output() {
-        Ok(o) => o,
-        Err(err) => {
-            let _ = fs::remove_file(&temp_path);
-            return VideoFileResult {
-                source: source.to_path_buf(),
-                target: Some(target),
-                status: ConversionStatus::Failed,
-                message: format!("Failed to run ffmpeg: {err}"),
-                command_preview: None,
-                source_bytes,
-                target_bytes: 0,
-            };
-        }
-    };
-
-    if !output.status.success() {
-        let _ = fs::remove_file(&temp_path);
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let msg = if stderr.is_empty() {
-            format!("ffmpeg exited with status {}", output.status)
-        } else {
-            stderr
-        };
-        return VideoFileResult {
-            source: source.to_path_buf(),
-            target: Some(target),
-            status: ConversionStatus::Failed,
-            message: msg,
-            command_preview: None,
-            source_bytes,
-            target_bytes: 0,
-        };
-    }
-
-    if target.exists() && opts.overwrite {
-        if let Err(err) = fs::remove_file(&target) {
-            let _ = fs::remove_file(&temp_path);
-            return VideoFileResult {
-                source: source.to_path_buf(),
-                target: Some(target),
-                status: ConversionStatus::Failed,
-                message: format!("Failed to replace existing target: {err}"),
-                command_preview: None,
-                source_bytes,
-                target_bytes: 0,
-            };
-        }
-    }
-
-    if let Err(err) = fs::rename(&temp_path, &target) {
-        let _ = fs::remove_file(&temp_path);
-        return VideoFileResult {
-            source: source.to_path_buf(),
-            target: Some(target),
-            status: ConversionStatus::Failed,
-            message: format!("Failed to finalize output file: {err}"),
-            command_preview: None,
-            source_bytes,
-            target_bytes: 0,
-        };
-    }
-
-    let target_bytes = fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
 
     let same_file = fs::canonicalize(source)
         .ok()

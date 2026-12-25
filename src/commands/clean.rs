@@ -10,6 +10,7 @@ use crate::config::DEFAULT_VIDEO_SUFFIX;
 use crate::core::cleaner::{
     clean_compressed_videos, clean_converted_originals, clean_rename_logs, CleanStatus,
 };
+use crate::ui::format_bytes;
 
 const CLEAN_EXAMPLES: &str = "\
 Examples:
@@ -50,21 +51,6 @@ pub struct CleanArgs {
     /// Show total space freed.
     #[arg(long)]
     pub stats: bool,
-}
-
-fn format_bytes(size: u64) -> String {
-    let mut value = size as f64;
-    for unit in ["B", "KB", "MB", "GB"] {
-        if value < 1024.0 || unit == "GB" {
-            return if unit == "B" {
-                format!("{size} B")
-            } else {
-                format!("{value:.1} {unit}")
-            };
-        }
-        value /= 1024.0;
-    }
-    format!("{value:.1} GB")
 }
 
 pub fn run_clean(args: CleanArgs) -> Result<()> {

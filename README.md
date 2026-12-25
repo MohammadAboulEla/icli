@@ -24,16 +24,16 @@ A clean, fast, multi-purpose personal CLI toolkit written in Rust for image conv
 ## Commands
 
 ```powershell
-# Convert images
-icli convert webp                                      # Convert all images in current folder
-icli convert jpg -n photo -q 90                        # Convert one image with quality 90
-icli convert webp -s -q 100                            # Convert selected file(s) in Explorer
-icli convert webp -d ./photos -o ./out -r -j 4 --stats # Limit workers and show savings
+# Convert images (default format: webp; supports webp, jpg, jpeg, png)
+icli img -a                                            # Convert all images in current folder to WEBP
+icli img -a -f jpg -q 90                               # Convert all images to JPG with quality 90
+icli img -s -q 100                                     # Convert selected file(s) in Explorer
+icli img -a -d ./photos -o ./out -r -c -j 4 --stats    # Convert recursively, archive originals, show savings
+icli img photo -f png --dry-run                        # Preview converting photo.* to PNG
 
-# Image shorthands
-icli jpg photo                                         # Convert photo.* to JPG (default q=95)
-icli jpg -a -d ./photos -o ./out -r -c                 # Convert recursively, move originals to icli_archive
+# WEBP shorthand
 icli webp photo                                        # Convert photo.* to WEBP (default q=90)
+icli webp -s                                           # Convert selected file(s) in Explorer to WEBP
 icli webp photo --lossless                             # True lossless WEBP
 
 # Video compression, trimming, and muting (requires ffmpeg in PATH)

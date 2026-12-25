@@ -494,11 +494,13 @@ mod tests {
         assert!(root.contains("╭─ Options "));
         assert!(root.contains("Examples:"));
 
-        let convert = render_help_for_args(&["icli".into(), "convert".into(), "--help".into()]);
-        assert!(convert.contains("╭─ Arguments "));
-        assert!(convert.contains("╭─ Options "));
-        assert!(convert.contains("--clear-original"));
-        assert!(convert.contains("Examples:"));
+        let img = render_help_for_args(&["icli".into(), "img".into(), "--help".into()]);
+        assert!(img.contains("╭─ Arguments "));
+        assert!(img.contains("╭─ Options "));
+        assert!(img.contains("--format"));
+        assert!(img.contains("--clear-original"));
+        assert!(img.contains("[default: webp]"));
+        assert!(img.contains("Examples:"));
 
         let webp = render_help_for_args(&["icli".into(), "webp".into(), "--help".into()]);
         assert!(webp.contains("╭─ Arguments "));

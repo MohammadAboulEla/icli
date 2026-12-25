@@ -110,14 +110,14 @@ fn query_explorer_windows() -> Result<Vec<ExplorerWindow>> {
     use anyhow::Context;
     use windows::core::{Interface, PWSTR};
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IDispatch, CLSCTX_ALL,
         COINIT_APARTMENTTHREADED, IServiceProvider,
     };
     use windows::Win32::System::Variant::VARIANT;
     use windows::Win32::UI::Shell::{
         IFolderView, IPersistFolder2, IShellBrowser, IShellItem, IShellItemArray, IShellWindows,
-        SHCreateItemFromIDList, ShellWindows, SID_STopLevelBrowser, SIGDN_FILESYSPATH,
-        SVGIO_SELECTION,
+        SHCreateItemFromIDList, ShellWindows, CSIDL_DESKTOP, SID_STopLevelBrowser,
+        SIGDN_FILESYSPATH, SVGIO_SELECTION, SWC_DESKTOP, SWFO_NEEDDISPATCH,
     };
 
     struct ComGuard(bool);
@@ -138,6 +138,54 @@ fn query_explorer_windows() -> Result<Vec<ExplorerWindow>> {
         s.map(PathBuf::from)
     }
 
+    unsafe fn extract_explorer_window(disp: &IDispatch) -> Option<ExplorerWindow> {
+        let service_provider = disp.cast::<IServiceProvider>().ok()?;
+        let browser = service_provider
+            .QueryService::<IShellBrowser>(&SID_STopLevelBrowser)
+            .ok()?;
+        let shell_view = browser.QueryActiveShellView().ok()?;
+        let folder_view = shell_view.cast::<IFolderView>().ok()?;
+
+        let selection = folder_view
+            .Items::<IShellItemArray>(SVGIO_SELECTION)
+            .ok()?;
+        let item_count = selection.GetCount().unwrap_or(0);
+        if item_count == 0 {
+            return None;
+        }
+
+        let mut items = Vec::with_capacity(item_count as usize);
+        for j in 0..item_count {
+            if let Ok(item) = selection.GetItemAt(j) {
+                if let Ok(pwstr) = item.GetDisplayName(SIGDN_FILESYSPATH) {
+                    if let Some(path) = pwstr_to_path(pwstr) {
+                        items.push(path);
+                    }
+                }
+            }
+        }
+        if items.is_empty() {
+            return None;
+        }
+
+        let folder = match folder_view.GetFolder::<IPersistFolder2>() {
+            Ok(persist) => match persist.GetCurFolder() {
+                Ok(pidl) => {
+                    let item: Result<IShellItem, _> = SHCreateItemFromIDList(pidl);
+                    CoTaskMemFree(Some(pidl as *const _));
+                    item.ok()
+                        .and_then(|it| it.GetDisplayName(SIGDN_FILESYSPATH).ok())
+                        .and_then(|p| pwstr_to_path(p))
+                }
+                Err(_) => None,
+            },
+            Err(_) => None,
+        }
+        .or_else(|| items[0].parent().map(Path::to_path_buf))?;
+
+        Some(ExplorerWindow { folder, items })
+    }
+
     unsafe {
         let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         // S_OK (0) or S_FALSE (1) mean COM must be uninitialized on drop.
@@ -155,61 +203,24 @@ fn query_explorer_windows() -> Result<Vec<ExplorerWindow>> {
             let Ok(disp) = shell_windows.Item(&var) else {
                 continue;
             };
-            let Ok(service_provider) = disp.cast::<IServiceProvider>() else {
-                continue;
-            };
-            let Ok(browser) =
-                service_provider.QueryService::<IShellBrowser>(&SID_STopLevelBrowser)
-            else {
-                continue;
-            };
-            let Ok(shell_view) = browser.QueryActiveShellView() else {
-                continue;
-            };
-            let Ok(folder_view) = shell_view.cast::<IFolderView>() else {
-                continue;
-            };
-
-            let folder_path = match folder_view.GetFolder::<IPersistFolder2>() {
-                Ok(persist) => match persist.GetCurFolder() {
-                    Ok(pidl) => {
-                        let item: Result<IShellItem, _> = SHCreateItemFromIDList(pidl);
-                        CoTaskMemFree(Some(pidl as *const _));
-                        item.ok()
-                            .and_then(|it| it.GetDisplayName(SIGDN_FILESYSPATH).ok())
-                            .and_then(|p| pwstr_to_path(p))
-                    }
-                    Err(_) => None,
-                },
-                Err(_) => None,
-            };
-
-            let Some(folder) = folder_path else {
-                continue;
-            };
-
-            let Ok(selection) = folder_view.Items::<IShellItemArray>(SVGIO_SELECTION)
-            else {
-                continue;
-            };
-            let item_count = selection.GetCount().unwrap_or(0);
-            if item_count == 0 {
-                continue;
+            if let Some(win) = extract_explorer_window(&disp) {
+                results.push(win);
             }
+        }
 
-            let mut items = Vec::with_capacity(item_count as usize);
-            for j in 0..item_count {
-                if let Ok(item) = selection.GetItemAt(j) {
-                    if let Ok(pwstr) = item.GetDisplayName(SIGDN_FILESYSPATH) {
-                        if let Some(path) = pwstr_to_path(pwstr) {
-                            items.push(path);
-                        }
-                    }
-                }
-            }
-
-            if !items.is_empty() {
-                results.push(ExplorerWindow { folder, items });
+        // Also include the Windows Desktop shell view (not returned by Item(0..count)).
+        let mut hwnd = 0i32;
+        let loc = VARIANT::from(CSIDL_DESKTOP as i32);
+        let root = VARIANT::default();
+        if let Ok(desktop_disp) = shell_windows.FindWindowSW(
+            &loc,
+            &root,
+            SWC_DESKTOP,
+            &mut hwnd,
+            SWFO_NEEDDISPATCH,
+        ) {
+            if let Some(win) = extract_explorer_window(&desktop_disp) {
+                results.push(win);
             }
         }
 

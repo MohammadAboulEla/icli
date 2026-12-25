@@ -4,16 +4,15 @@ use anyhow::Result;
 use clap::{ArgAction, Parser, Subcommand};
 
 use crate::commands::clean::{run_clean, CleanArgs};
-use crate::commands::convert::{
-    run_convert, run_jpg, run_webp, ConvertArgs, JpgArgs, WebpArgs,
-};
+use crate::commands::convert::{run_img, run_webp, ImgArgs, WebpArgs};
 use crate::commands::rename::{run_rename, RenameCommand};
 use crate::commands::restore::{run_restore, RestoreArgs};
 use crate::commands::video::{run_video, VideoArgs};
 
 const ROOT_EXAMPLES: &str = "\
 Examples:
-  icli convert webp         # Convert all images in current folder to WEBP
+  icli img -a -f jpg        # Convert all images in current folder to JPG
+  icli webp -s              # Convert selected image(s) to WEBP
   icli video -s -n          # Compress selected video(s) without audio
   icli clean --dry-run      # Preview originals that already have .webp copies
   icli restore -a -t videos # Restore archived videos from icli_archive
@@ -41,10 +40,8 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Commands {
-    /// Convert a single image, selected Explorer files, or all images in a directory.
-    Convert(ConvertArgs),
-    /// Convert a single image, selected Explorer files, or all images to JPG.
-    Jpg(JpgArgs),
+    /// Convert a single image, selected Explorer files, or all images (webp, jpg, png).
+    Img(ImgArgs),
     /// Convert a single image, selected Explorer files, or all images to WEBP.
     Webp(WebpArgs),
     /// Compress or trim a single video, selected Explorer files, or all videos using ffmpeg.
@@ -60,8 +57,7 @@ pub enum Commands {
 
 pub fn run(cli: Cli) -> Result<()> {
     match cli.command {
-        Commands::Convert(args) => run_convert(args),
-        Commands::Jpg(args) => run_jpg(args),
+        Commands::Img(args) => run_img(args),
         Commands::Webp(args) => run_webp(args),
         Commands::Video(args) => run_video(args),
         Commands::Clean(args) => run_clean(args),

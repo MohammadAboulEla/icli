@@ -1,6 +1,6 @@
 //! Video compression and trimming CLI command.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{bail, Result};
 use clap::Args;
@@ -14,6 +14,7 @@ use crate::core::video::{
     compress_directory, compress_files, compress_video, resolve_trim, BatchVideoResult,
     VideoFileResult, VideoOptions,
 };
+use crate::ui::{file_name, print_failed_files, print_savings};
 
 const VIDEO_EXAMPLES: &str = "\
 Examples:
@@ -128,55 +129,6 @@ pub struct VideoArgs {
     pub stats: bool,
 }
 
-fn file_name(path: &Path) -> String {
-    path.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.display().to_string())
-}
-
-fn format_bytes(size: u64) -> String {
-    let mut value = size as f64;
-    for unit in ["B", "KB", "MB", "GB"] {
-        if value < 1024.0 || unit == "GB" {
-            return if unit == "B" {
-                format!("{size} B")
-            } else {
-                format!("{value:.1} {unit}")
-            };
-        }
-        value /= 1024.0;
-    }
-    format!("{value:.1} GB")
-}
-
-fn print_savings(source_bytes: u64, target_bytes: u64) {
-    if source_bytes == 0 {
-        return;
-    }
-    let sizes = format!(
-        "[{} -> {}]",
-        format_bytes(source_bytes),
-        format_bytes(target_bytes)
-    );
-    if source_bytes >= target_bytes {
-        let diff = source_bytes - target_bytes;
-        let pct = diff as f64 / source_bytes as f64 * 100.0;
-        println!(
-            "{} {} ({pct:.1}%) {sizes}",
-            "Saved:".cyan(),
-            format_bytes(diff)
-        );
-    } else {
-        let diff = target_bytes - source_bytes;
-        let pct = diff as f64 / source_bytes as f64 * 100.0;
-        println!(
-            "{} +{} (+{pct:.1}%) {sizes}",
-            "Size increased:".yellow(),
-            format_bytes(diff)
-        );
-    }
-}
-
 fn print_single_result(result: &VideoFileResult) {
     match result.status {
         ConversionStatus::Converted => {
@@ -236,15 +188,6 @@ fn print_batch_summary(batch: &BatchVideoResult, dry_run: bool) {
     );
 }
 
-fn print_failed_files(batch: &BatchVideoResult) {
-    println!("{}", "Failed files:".red().bold());
-    for result in &batch.results {
-        if result.status == ConversionStatus::Failed {
-            println!("  - {} ({})", result.source.display(), result.message);
-        }
-    }
-}
-
 pub fn run_video(args: VideoArgs) -> Result<()> {
     let chosen = usize::from(args.name.is_some())
         + usize::from(args.selected)
@@ -300,7 +243,13 @@ pub fn run_video(args: VideoArgs) -> Result<()> {
             print_savings(batch.total_source_bytes(), batch.total_target_bytes());
         }
         if batch.failed_count() > 0 {
-            print_failed_files(&batch);
+            print_failed_files(
+                batch
+                    .results
+                    .iter()
+                    .filter(|r| r.status == ConversionStatus::Failed)
+                    .map(|r| (r.source.as_path(), r.message.as_str())),
+            );
             bail!("One or more video compressions failed.");
         }
     } else if args.selected {
@@ -311,7 +260,13 @@ pub fn run_video(args: VideoArgs) -> Result<()> {
             print_savings(batch.total_source_bytes(), batch.total_target_bytes());
         }
         if batch.failed_count() > 0 {
-            print_failed_files(&batch);
+            print_failed_files(
+                batch
+                    .results
+                    .iter()
+                    .filter(|r| r.status == ConversionStatus::Failed)
+                    .map(|r| (r.source.as_path(), r.message.as_str())),
+            );
             bail!("One or more video compressions failed.");
         }
     } else {
