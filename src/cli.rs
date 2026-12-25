@@ -8,6 +8,7 @@ use crate::commands::convert::{
     run_convert, run_jpg, run_webp, ConvertArgs, JpgArgs, WebpArgs,
 };
 use crate::commands::rename::{run_rename, RenameCommand};
+use crate::commands::restore::{run_restore, RestoreArgs};
 use crate::commands::video::{run_video, VideoArgs};
 
 const ROOT_EXAMPLES: &str = "\
@@ -15,6 +16,7 @@ Examples:
   icli convert webp         # Convert all images in current folder to WEBP
   icli video -s -n          # Compress selected video(s) without audio
   icli clean --dry-run      # Preview originals that already have .webp copies
+  icli restore -a -t videos # Restore archived videos from icli_archive
   icli rename seq photo     # Rename images sequentially as photo_0001.*
   icli rename random        # Rename images with random IDs
   icli <command> --help     # Show options and examples for a command";
@@ -47,8 +49,10 @@ pub enum Commands {
     Webp(WebpArgs),
     /// Compress or trim a single video, selected Explorer files, or all videos using ffmpeg.
     Video(VideoArgs),
-    /// Move original images or videos to a safe_to_delete folder when a converted copy already exists.
+    /// Move original images or videos to an icli_archive folder when a converted copy already exists.
     Clean(CleanArgs),
+    /// Restore archived originals from icli_archive (or legacy safe_to_delete).
+    Restore(RestoreArgs),
     /// Rename images or videos sequentially, with random IDs, strip suffixes, or undo the last batch.
     #[command(subcommand, after_help = crate::commands::rename::RENAME_EXAMPLES)]
     Rename(RenameCommand),
@@ -61,6 +65,7 @@ pub fn run(cli: Cli) -> Result<()> {
         Commands::Webp(args) => run_webp(args),
         Commands::Video(args) => run_video(args),
         Commands::Clean(args) => run_clean(args),
+        Commands::Restore(args) => run_restore(args),
         Commands::Rename(cmd) => run_rename(cmd),
     }
 }

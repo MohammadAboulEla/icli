@@ -537,5 +537,11 @@ mod tests {
 
         let clean = render_help_for_args(&["icli".into(), "clean".into(), "--help".into()]);
         assert!(clean.contains("--suffix"));
+
+        let restore = render_help_for_args(&["icli".into(), "restore".into(), "--help".into()]);
+        assert!(restore.contains("--all"));
+        assert!(restore.contains("--type"));
+        assert!(restore.contains("--swap"));
+        assert!(restore.contains("--dry-run"));
     }
 }

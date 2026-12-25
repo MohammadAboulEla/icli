@@ -1,4 +1,4 @@
-//! CLI command for moving already-converted original images to a safe_to_delete folder.
+//! CLI command for moving already-converted original images or videos to an icli_archive folder.
 
 use std::path::PathBuf;
 
@@ -14,8 +14,8 @@ use crate::core::cleaner::{
 const CLEAN_EXAMPLES: &str = "\
 Examples:
   icli clean --dry-run                      # Preview originals that already have .webp copies
-  icli clean -d ./photos -r --stats         # Move converted originals to safe_to_delete recursively
-  icli clean jpg -d ./photos                # Move originals with .jpg copies to safe_to_delete
+  icli clean -d ./photos -r --stats         # Move converted originals to icli_archive recursively
+  icli clean jpg -d ./photos                # Move originals with .jpg copies to icli_archive
   icli clean video -r --stats               # Move videos with *_compressed.mp4 copies
   icli clean video --suffix _muted -r --dry-run  # Preview videos with *_muted.mp4 copies
   icli clean --logs -r --dry-run            # Preview rename log files recursively";
@@ -43,7 +43,7 @@ pub struct CleanArgs {
     #[arg(long)]
     pub logs: bool,
 
-    /// Preview files that would be moved to safe_to_delete.
+    /// Preview files that would be moved to icli_archive.
     #[arg(long)]
     pub dry_run: bool,
 

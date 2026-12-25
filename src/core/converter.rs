@@ -720,6 +720,6 @@ mod tests {
         assert_eq!(res.status, ConversionStatus::Converted);
         assert!(!src.exists());
         assert!(dir.path().join("move_me.webp").exists());
-        assert!(dir.path().join("safe_to_delete").join("move_me.png").exists());
+        assert!(dir.path().join("icli_archive").join("move_me.png").exists());
     }
 }

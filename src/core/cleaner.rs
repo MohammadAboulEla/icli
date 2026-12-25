@@ -385,12 +385,12 @@ mod tests {
         assert!(!orig.exists());
         assert!(comp.exists());
         assert!(empty_orig.exists());
-        assert!(dir.path().join("safe_to_delete").join("clip.mkv").exists());
+        assert!(dir.path().join("icli_archive").join("clip.mkv").exists());
 
         let muted_clean = clean_compressed_videos(dir.path(), "_muted", false, false).unwrap();
         assert_eq!(muted_clean.cleaned_count(), 1);
         assert!(!muted_orig.exists());
         assert!(muted.exists());
-        assert!(dir.path().join("safe_to_delete").join("talk.mp4").exists());
+        assert!(dir.path().join("icli_archive").join("talk.mp4").exists());
     }
 }

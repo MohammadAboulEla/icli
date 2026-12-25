@@ -243,6 +243,9 @@ mod tests {
     fn list_images_skips_safe_to_delete_folder() {
         let dir = tempdir().unwrap();
         fs::write(dir.path().join("keep.png"), b"").unwrap();
+        let archive_dir = dir.path().join("icli_archive");
+        fs::create_dir(&archive_dir).unwrap();
+        fs::write(archive_dir.join("archived.png"), b"").unwrap();
         let safe_dir = dir.path().join("safe_to_delete");
         fs::create_dir(&safe_dir).unwrap();
         fs::write(safe_dir.join("old.png"), b"").unwrap();

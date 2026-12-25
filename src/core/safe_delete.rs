@@ -1,15 +1,15 @@
-//! Safe file removal by moving files into a `safe_to_delete` folder for manual deletion.
+//! Safe file archiving by moving files into an `icli_archive` folder (also recognizing legacy `safe_to_delete`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use crate::config::SAFE_TO_DELETE_DIR;
+use crate::config::{ARCHIVE_DIR, LEGACY_ARCHIVE_DIR};
 
-/// Return true if a directory entry represents the `safe_to_delete` folder.
+/// Return true if a directory entry represents the archive folder (`icli_archive` or legacy `safe_to_delete`).
 pub fn is_safe_delete_dir_name(name: &str) -> bool {
-    name.eq_ignore_ascii_case(SAFE_TO_DELETE_DIR)
+    name.eq_ignore_ascii_case(ARCHIVE_DIR) || name.eq_ignore_ascii_case(LEGACY_ARCHIVE_DIR)
 }
 
 fn unique_destination(dest_dir: &Path, file_name: &str) -> PathBuf {
@@ -57,9 +57,9 @@ pub fn move_to_safe_delete(path: &Path, root_dir: Option<&Path>) -> Result<PathB
     };
 
     let dest_dir = if rel_parent.as_os_str().is_empty() {
-        base_root.join(SAFE_TO_DELETE_DIR)
+        base_root.join(ARCHIVE_DIR)
     } else {
-        base_root.join(SAFE_TO_DELETE_DIR).join(rel_parent)
+        base_root.join(ARCHIVE_DIR).join(rel_parent)
     };
 
     fs::create_dir_all(&dest_dir)
@@ -104,7 +104,7 @@ mod tests {
 
         let dest = move_to_safe_delete(&src, None).unwrap();
         assert!(!src.exists());
-        assert_eq!(dest, dir.path().join(SAFE_TO_DELETE_DIR).join("photo.png"));
+        assert_eq!(dest, dir.path().join(ARCHIVE_DIR).join("photo.png"));
         assert_eq!(fs::read(&dest).unwrap(), b"img");
     }
 
@@ -121,7 +121,7 @@ mod tests {
         assert_eq!(
             dest,
             dir.path()
-                .join(SAFE_TO_DELETE_DIR)
+                .join(ARCHIVE_DIR)
                 .join("a")
                 .join("b")
                 .join("pic.jpg")
@@ -131,7 +131,7 @@ mod tests {
     #[test]
     fn avoids_overwrite_with_numeric_suffix() {
         let dir = tempdir().unwrap();
-        let safe_dir = dir.path().join(SAFE_TO_DELETE_DIR);
+        let safe_dir = dir.path().join(ARCHIVE_DIR);
         fs::create_dir_all(&safe_dir).unwrap();
         fs::write(safe_dir.join("dup.png"), b"old").unwrap();
 

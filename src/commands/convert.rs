@@ -70,7 +70,7 @@ pub struct ConvertArgs {
     #[arg(short = 'r', long)]
     pub recursive: bool,
 
-    /// Move source image to a safe_to_delete folder after conversion.
+    /// Move source image to an icli_archive folder after conversion.
     #[arg(short = 'c', long = "clear-original")]
     pub clear_original: bool,
 
@@ -121,7 +121,7 @@ pub struct JpgArgs {
     #[arg(short = 'r', long)]
     pub recursive: bool,
 
-    /// Move source image to a safe_to_delete folder after conversion.
+    /// Move source image to an icli_archive folder after conversion.
     #[arg(short = 'c', long = "clear-original")]
     pub clear_original: bool,
 
@@ -176,7 +176,7 @@ pub struct WebpArgs {
     #[arg(short = 'r', long)]
     pub recursive: bool,
 
-    /// Move source image to a safe_to_delete folder after conversion.
+    /// Move source image to an icli_archive folder after conversion.
     #[arg(short = 'c', long = "clear-original")]
     pub clear_original: bool,
 

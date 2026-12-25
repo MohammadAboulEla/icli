@@ -4,6 +4,7 @@
 
 # Local archives and temp files
 *.7z
+icli_archive/
 safe_to_delete/
 .icli_rename_log.json
 rename_log.json

@@ -90,7 +90,8 @@ impl MediaType {
 
 pub const RENAME_LOG_FILENAME: &str = ".icli_rename_log.json";
 pub const LEGACY_RENAME_LOG_FILENAME: &str = "rename_log.json";
-pub const SAFE_TO_DELETE_DIR: &str = "safe_to_delete";
+pub const ARCHIVE_DIR: &str = "icli_archive";
+pub const LEGACY_ARCHIVE_DIR: &str = "safe_to_delete";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TargetFormat {

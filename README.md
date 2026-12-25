@@ -6,7 +6,8 @@ A clean, fast, multi-purpose personal CLI toolkit written in Rust for image conv
 
 - **Image conversion:** Multi-threaded batch conversion (`rayon` by default, tunable via `-j` / `--jobs`), automatic EXIF orientation correction, JPG/PNG/WEBP output, and true `--lossless` WEBP via `libwebp`.
 - **Video compression & trimming (`ffmpeg`):** Profiles (`tiny`, `small`, `fast`, `balanced`, `high`), flexible trimming (`--trim`, `--from`/`--to`, `-t`), automatic even-dimension rounding for `libx264` + `yuv420p`, downscale-only `--scale`, instant stream-copy audio removal (`-m` / `--mute`), and MP4 metadata tags (`icli_compressed=1`, `icli_muted=1`) with `--force` override.
-- **Safe cleanup (`safe_to_delete`):** `-c` / `--clear-original` and `icli clean` move superseded originals (images, videos, or rename logs) into a `safe_to_delete` folder without permanently deleting them.
+- **Safe cleanup (`icli_archive`):** `-c` / `--clear-original` and `icli clean` move superseded originals (images, videos, or rename logs) into an `icli_archive` folder (legacy `safe_to_delete` is also recognized) without permanently deleting them.
+- **Restore & swap (`icli restore`):** Restore archived originals from `icli_archive` (or legacy `safe_to_delete`), appending `_original` on name conflicts or using `--swap` to trade originals back with converted/compressed copies.
 - **Collision-safe renaming:** Sequential (`seq`), random (`random`), and suffix stripping (`strip`) across `images`, `videos`, or `all` via `--type` / `-t`, with multi-step undo history (`.icli_rename_log.json`).
 - **Windows integration & UX:** Native File Explorer selection lookup (`-s` / `--selected`) via COM, progress bars (`indicatif`), `--dry-run` previews, and `--stats` size-savings reports.
 
@@ -31,7 +32,7 @@ icli convert webp -d ./photos -o ./out -r -j 4 --stats # Limit workers and show 
 
 # Image shorthands
 icli jpg photo                                         # Convert photo.* to JPG (default q=95)
-icli jpg -a -d ./photos -o ./out -r -c                 # Convert recursively, move originals to safe_to_delete
+icli jpg -a -d ./photos -o ./out -r -c                 # Convert recursively, move originals to icli_archive
 icli webp photo                                        # Convert photo.* to WEBP (default q=90)
 icli webp photo --lossless                             # True lossless WEBP
 
@@ -45,13 +46,19 @@ icli video -a -r -o ./out -c --stats                   # Compress all recursivel
 icli video input --scale 720 --dry-run                 # Preview the ffmpeg command without running
 icli video -a --force                                  # Re-process even if already tagged/suffixed
 
-# Clean (move superseded files to safe_to_delete)
+# Clean (move superseded files to icli_archive)
 icli clean --dry-run                                   # Preview images that already have .webp copies
 icli clean -d ./photos -r --stats                      # Move converted image originals recursively
 icli clean jpg -d ./photos                             # Move originals with .jpg copies
 icli clean video -r --stats                            # Move videos with *_compressed.mp4 copies
 icli clean video --suffix _muted -r --dry-run          # Preview videos with *_muted.mp4 copies
 icli clean --logs -r --dry-run                         # Preview rename log files recursively
+
+# Restore (from icli_archive or legacy safe_to_delete)
+icli restore -a --dry-run                              # Preview restoring all archived files
+icli restore -a -t videos                              # Restore videos only (keeps compressed copies)
+icli restore clip                                      # Restore a single archived file by name or stem
+icli restore -a -t videos --swap                       # Restore originals and archive compressed copies
 
 # Rename & undo
 icli rename seq vacation                               # Rename images as vacation_0001.*, skipping existing

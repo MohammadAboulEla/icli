@@ -103,7 +103,7 @@ pub struct VideoArgs {
     #[arg(short = 'r', long)]
     pub recursive: bool,
 
-    /// Move source video to a safe_to_delete folder after compression.
+    /// Move source video to an icli_archive folder after compression.
     #[arg(short = 'c', long = "clear-original")]
     pub clear_original: bool,
 
