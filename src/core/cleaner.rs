@@ -4,19 +4,21 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Result};
+use serde::Serialize;
 use walkdir::WalkDir;
 
 use crate::config::{resolve_spec, LEGACY_RENAME_LOG_FILENAME, RENAME_LOG_FILENAME};
 use crate::core::files::{ensure_directory, list_images, list_videos};
 use crate::core::safe_delete::{is_safe_delete_dir_name, move_many_to_safe_delete};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CleanStatus {
     Cleaned,
     Skipped,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct FileCleanResult {
     pub source: PathBuf,
     pub matched_target: Option<PathBuf>,
@@ -31,7 +33,7 @@ impl FileCleanResult {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize)]
 pub struct BatchCleanResult {
     pub results: Vec<FileCleanResult>,
 }

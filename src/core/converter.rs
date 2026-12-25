@@ -12,6 +12,7 @@ use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Rgb, RgbImage};
 use indicatif::{ProgressBar, ProgressStyle};
 use rayon::prelude::*;
+use serde::Serialize;
 
 use crate::config::{resolve_spec, FormatSpec, TargetFormat};
 use crate::core::cancel::{is_cancelled, TempFileGuard};
@@ -20,14 +21,15 @@ use crate::core::safe_delete::{move_many_to_safe_delete, move_to_safe_delete};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ConversionStatus {
     Converted,
     Skipped,
     Failed,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct FileConversionResult {
     pub source: PathBuf,
     pub target: Option<PathBuf>,
@@ -43,7 +45,7 @@ impl FileConversionResult {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize)]
 pub struct BatchConversionResult {
     pub results: Vec<FileConversionResult>,
 }

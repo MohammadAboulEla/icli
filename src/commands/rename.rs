@@ -229,7 +229,22 @@ fn print_history_summary(result: &RenameBatchResult, recursive: bool, dry_run: b
     }
 }
 
-pub fn run_rename(cmd: RenameCommand) -> Result<()> {
+pub fn run_rename(cmd: RenameCommand, json: bool) -> Result<()> {
+    let emit_json = |action: &str, dry_run: bool, result: &RenameBatchResult| -> Result<()> {
+        let payload = serde_json::json!({
+            "command": "rename",
+            "action": action,
+            "dry_run": dry_run,
+            "renamed": result.renamed_count(),
+            "skipped": result.skipped_count(),
+            "failed": result.failed_count(),
+            "operations": result.operations,
+            "log_paths": result.log_paths,
+        });
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+        Ok(())
+    };
+
     match cmd {
         RenameCommand::Seq {
             base_name,
@@ -251,8 +266,12 @@ pub fn run_rename(cmd: RenameCommand) -> Result<()> {
                 recursive,
                 dry_run,
             )?;
-            print_rename_result(&result, "Renamed", &directory, recursive, dry_run);
-            print_history_summary(&result, recursive, dry_run);
+            if json {
+                emit_json("seq", dry_run, &result)?;
+            } else {
+                print_rename_result(&result, "Renamed", &directory, recursive, dry_run);
+                print_history_summary(&result, recursive, dry_run);
+            }
             if result.failed_count() > 0 {
                 bail!("One or more renames failed.");
             }
@@ -277,8 +296,12 @@ pub fn run_rename(cmd: RenameCommand) -> Result<()> {
                 recursive,
                 dry_run,
             )?;
-            print_rename_result(&result, "Renamed", &directory, recursive, dry_run);
-            print_history_summary(&result, recursive, dry_run);
+            if json {
+                emit_json("random", dry_run, &result)?;
+            } else {
+                print_rename_result(&result, "Renamed", &directory, recursive, dry_run);
+                print_history_summary(&result, recursive, dry_run);
+            }
             if result.failed_count() > 0 {
                 bail!("One or more renames failed.");
             }
@@ -292,8 +315,12 @@ pub fn run_rename(cmd: RenameCommand) -> Result<()> {
         } => {
             let result =
                 rename_strip_suffix(&directory, &suffix, media_type, recursive, dry_run)?;
-            print_rename_result(&result, "Renamed", &directory, recursive, dry_run);
-            print_history_summary(&result, recursive, dry_run);
+            if json {
+                emit_json("strip", dry_run, &result)?;
+            } else {
+                print_rename_result(&result, "Renamed", &directory, recursive, dry_run);
+                print_history_summary(&result, recursive, dry_run);
+            }
             if result.failed_count() > 0 {
                 bail!("One or more renames failed.");
             }
@@ -304,11 +331,15 @@ pub fn run_rename(cmd: RenameCommand) -> Result<()> {
             dry_run,
         } => {
             let result = undo_rename_images(&directory, recursive, dry_run)?;
-            if result.log_paths.is_empty() && result.operations.is_empty() {
-                println!("{}", "No rename history found in this directory.".yellow());
-                return Ok(());
+            if json {
+                emit_json("undo", dry_run, &result)?;
+            } else {
+                if result.log_paths.is_empty() && result.operations.is_empty() {
+                    println!("{}", "No rename history found in this directory.".yellow());
+                    return Ok(());
+                }
+                print_rename_result(&result, "Restored", &directory, recursive, dry_run);
             }
-            print_rename_result(&result, "Restored", &directory, recursive, dry_run);
             if result.failed_count() > 0 {
                 bail!("One or more undo operations failed.");
             }

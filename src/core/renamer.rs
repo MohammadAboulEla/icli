@@ -8,6 +8,7 @@ use anyhow::{bail, Context, Result};
 use rand::rngs::OsRng;
 use rand::seq::SliceRandom;
 use rand::Rng;
+use serde::Serialize;
 use serde_json::Value;
 use walkdir::WalkDir;
 
@@ -23,14 +24,15 @@ const LOWER: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
 const DIGITS: &[u8] = b"0123456789";
 const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RenameStatus {
     Renamed,
     Skipped,
     Failed,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct RenameOp {
     pub source: PathBuf,
     pub target: PathBuf,
@@ -38,7 +40,7 @@ pub struct RenameOp {
     pub message: String,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize)]
 pub struct RenameBatchResult {
     pub operations: Vec<RenameOp>,
     pub log_paths: Vec<PathBuf>,

@@ -85,7 +85,7 @@ fn print_op(op: &RestoreOp, root: &Path) {
     }
 }
 
-pub fn run_restore(args: RestoreArgs) -> Result<()> {
+pub fn run_restore(args: RestoreArgs, json: bool) -> Result<()> {
     let chosen = usize::from(args.name.is_some()) + usize::from(args.all_files);
     if chosen > 1 {
         bail!("Choose only one target: a file name or --all.");
@@ -102,6 +102,21 @@ pub fn run_restore(args: RestoreArgs) -> Result<()> {
 
     if args.all_files {
         let batch = restore_all(&args.directory, opts)?;
+        if json {
+            let payload = serde_json::json!({
+                "command": "restore",
+                "dry_run": args.dry_run,
+                "restored": batch.restored_count(),
+                "skipped": batch.skipped_count(),
+                "failed": batch.failed_count(),
+                "files": batch.results,
+            });
+            println!("{}", serde_json::to_string_pretty(&payload)?);
+            if batch.failed_count() > 0 {
+                bail!("One or more restore operations failed.");
+            }
+            return Ok(());
+        }
         for op in &batch.results {
             print_op(op, &args.directory);
         }
@@ -123,6 +138,22 @@ pub fn run_restore(args: RestoreArgs) -> Result<()> {
     } else {
         let name = args.name.as_deref().unwrap();
         let op = restore_single(&args.directory, name, opts)?;
+        if json {
+            let failed = usize::from(op.status == RestoreStatus::Failed);
+            let payload = serde_json::json!({
+                "command": "restore",
+                "dry_run": args.dry_run,
+                "restored": usize::from(op.status == RestoreStatus::Restored),
+                "skipped": usize::from(op.status == RestoreStatus::Skipped),
+                "failed": failed,
+                "files": [&op],
+            });
+            println!("{}", serde_json::to_string_pretty(&payload)?);
+            if failed > 0 {
+                bail!("Restore failed.");
+            }
+            return Ok(());
+        }
         print_op(&op, &args.directory);
         if op.status == RestoreStatus::Failed {
             bail!("Restore failed.");

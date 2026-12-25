@@ -199,7 +199,22 @@ fn print_batch_summary(batch: &BatchVideoResult, dry_run: bool) {
     );
 }
 
-pub fn run_video(args: VideoArgs) -> Result<()> {
+fn emit_video_batch_json(dry_run: bool, batch: &BatchVideoResult) -> Result<()> {
+    let payload = serde_json::json!({
+        "command": "video",
+        "dry_run": dry_run,
+        "compressed": batch.converted_count(),
+        "skipped": batch.skipped_count(),
+        "failed": batch.failed_count(),
+        "source_bytes": batch.total_source_bytes(),
+        "target_bytes": batch.total_target_bytes(),
+        "files": batch.results,
+    });
+    println!("{}", serde_json::to_string_pretty(&payload)?);
+    Ok(())
+}
+
+pub fn run_video(args: VideoArgs, json: bool) -> Result<()> {
     let chosen = usize::from(args.name.is_some())
         + usize::from(args.selected)
         + usize::from(args.all_videos);
@@ -273,12 +288,19 @@ pub fn run_video(args: VideoArgs) -> Result<()> {
         force: args.force,
         dry_run: args.dry_run,
         jobs: args.jobs.or(cfg.video.jobs).unwrap_or(1),
-        show_progress: true,
+        show_progress: !json,
     };
 
     if args.all_videos {
         let dir = args.directory.unwrap_or_else(|| PathBuf::from("."));
         let batch = compress_directory(&dir, args.recursive, &opts)?;
+        if json {
+            emit_video_batch_json(opts.dry_run, &batch)?;
+            if batch.failed_count() > 0 {
+                bail!("One or more video compressions failed.");
+            }
+            return Ok(());
+        }
         print_batch_summary(&batch, opts.dry_run);
         if stats && !opts.dry_run && batch.converted_count() > 0 {
             print_savings(batch.total_source_bytes(), batch.total_target_bytes());
@@ -296,6 +318,13 @@ pub fn run_video(args: VideoArgs) -> Result<()> {
     } else if args.selected {
         let selected = get_selected_videos(args.directory.as_deref())?;
         let batch = compress_files(&selected, &opts, None)?;
+        if json {
+            emit_video_batch_json(opts.dry_run, &batch)?;
+            if batch.failed_count() > 0 {
+                bail!("One or more video compressions failed.");
+            }
+            return Ok(());
+        }
         print_batch_summary(&batch, opts.dry_run);
         if stats && !opts.dry_run && batch.converted_count() > 0 {
             print_savings(batch.total_source_bytes(), batch.total_target_bytes());
@@ -315,6 +344,23 @@ pub fn run_video(args: VideoArgs) -> Result<()> {
         let name = args.name.as_deref().unwrap();
         let source = resolve_video_path(&dir, name)?;
         let result = compress_video(&source, &opts)?;
+        if json {
+            let payload = serde_json::json!({
+                "command": "video",
+                "dry_run": opts.dry_run,
+                "compressed": usize::from(result.status == ConversionStatus::Converted),
+                "skipped": usize::from(result.status == ConversionStatus::Skipped),
+                "failed": usize::from(result.status == ConversionStatus::Failed),
+                "source_bytes": result.source_bytes,
+                "target_bytes": result.target_bytes,
+                "files": [&result],
+            });
+            println!("{}", serde_json::to_string_pretty(&payload)?);
+            if result.status == ConversionStatus::Failed {
+                bail!("Video compression failed.");
+            }
+            return Ok(());
+        }
         print_single_result(&result);
         if stats && !opts.dry_run && result.status == ConversionStatus::Converted {
             print_savings(result.source_bytes, result.target_bytes);

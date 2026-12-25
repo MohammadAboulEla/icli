@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{bail, Result};
+use serde::Serialize;
 use walkdir::WalkDir;
 
 use crate::config::{MediaType, ARCHIVE_DIR, LEGACY_ARCHIVE_DIR};
@@ -13,14 +14,15 @@ use crate::core::files::{ensure_directory, is_image_file, is_video_file};
 
 static RESTORE_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RestoreStatus {
     Restored,
     Skipped,
     Failed,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct RestoreOp {
     pub source: PathBuf,
     pub target: PathBuf,
@@ -35,7 +37,7 @@ impl RestoreOp {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize)]
 pub struct BatchRestoreResult {
     pub results: Vec<RestoreOp>,
 }

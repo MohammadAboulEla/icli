@@ -35,6 +35,10 @@ pub struct Cli {
     #[arg(short = 'v', long = "version", action = ArgAction::Version)]
     pub version: Option<bool>,
 
+    /// Output results as JSON (disables progress bars and colors).
+    #[arg(long, global = true)]
+    pub json: bool,
+
     #[command(subcommand)]
     pub command: Commands,
 }
@@ -60,13 +64,14 @@ pub enum Commands {
 }
 
 pub fn run(cli: Cli) -> Result<()> {
+    let json = cli.json;
     match cli.command {
-        Commands::Img(args) => run_img(args),
-        Commands::Webp(args) => run_webp(args),
-        Commands::Video(args) => run_video(args),
-        Commands::Clean(args) => run_clean(args),
-        Commands::Restore(args) => run_restore(args),
-        Commands::Rename(cmd) => run_rename(cmd),
-        Commands::Config(cmd) => run_config(cmd),
+        Commands::Img(args) => run_img(args, json),
+        Commands::Webp(args) => run_webp(args, json),
+        Commands::Video(args) => run_video(args, json),
+        Commands::Clean(args) => run_clean(args, json),
+        Commands::Restore(args) => run_restore(args, json),
+        Commands::Rename(cmd) => run_rename(cmd, json),
+        Commands::Config(cmd) => run_config(cmd, json),
     }
 }

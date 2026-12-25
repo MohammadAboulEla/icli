@@ -198,12 +198,34 @@ fn print_batch_summary(batch: &BatchConversionResult, dry_run: bool) {
     );
 }
 
-fn execute_single(fmt: &str, name: &str, dir: &std::path::Path, opts: &ConvertOptions, stats: bool) -> Result<()> {
+fn execute_single(
+    fmt: &str,
+    name: &str,
+    dir: &std::path::Path,
+    opts: &ConvertOptions,
+    stats: bool,
+    json: bool,
+    cmd_name: &str,
+) -> Result<()> {
     let source = resolve_image_path(dir, name)?;
     let result = convert_image(&source, fmt, opts)?;
-    print_single_result(&result);
-    if stats && !opts.dry_run && result.status == ConversionStatus::Converted {
-        print_savings(result.source_bytes, result.target_bytes);
+    if json {
+        let payload = serde_json::json!({
+            "command": cmd_name,
+            "dry_run": opts.dry_run,
+            "converted": usize::from(result.status == ConversionStatus::Converted),
+            "skipped": usize::from(result.status == ConversionStatus::Skipped),
+            "failed": usize::from(result.status == ConversionStatus::Failed),
+            "source_bytes": result.source_bytes,
+            "target_bytes": result.target_bytes,
+            "files": [&result],
+        });
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+    } else {
+        print_single_result(&result);
+        if stats && !opts.dry_run && result.status == ConversionStatus::Converted {
+            print_savings(result.source_bytes, result.target_bytes);
+        }
     }
     if result.status == ConversionStatus::Failed {
         bail!("Conversion failed.");
@@ -211,9 +233,38 @@ fn execute_single(fmt: &str, name: &str, dir: &std::path::Path, opts: &ConvertOp
     Ok(())
 }
 
-fn execute_selected(fmt: &str, dir: Option<&std::path::Path>, opts: &ConvertOptions, stats: bool) -> Result<()> {
+fn emit_convert_batch_json(cmd_name: &str, dry_run: bool, batch: &BatchConversionResult) -> Result<()> {
+    let payload = serde_json::json!({
+        "command": cmd_name,
+        "dry_run": dry_run,
+        "converted": batch.converted_count(),
+        "skipped": batch.skipped_count(),
+        "failed": batch.failed_count(),
+        "source_bytes": batch.total_source_bytes(),
+        "target_bytes": batch.total_target_bytes(),
+        "files": batch.results,
+    });
+    println!("{}", serde_json::to_string_pretty(&payload)?);
+    Ok(())
+}
+
+fn execute_selected(
+    fmt: &str,
+    dir: Option<&std::path::Path>,
+    opts: &ConvertOptions,
+    stats: bool,
+    json: bool,
+    cmd_name: &str,
+) -> Result<()> {
     let selected = get_selected_files(dir, true)?;
     let batch = convert_files(&selected, fmt, opts)?;
+    if json {
+        emit_convert_batch_json(cmd_name, opts.dry_run, &batch)?;
+        if batch.failed_count() > 0 {
+            bail!("One or more conversions failed.");
+        }
+        return Ok(());
+    }
     print_batch_summary(&batch, opts.dry_run);
     if stats && !opts.dry_run && batch.converted_count() > 0 {
         print_savings(batch.total_source_bytes(), batch.total_target_bytes());
@@ -231,8 +282,23 @@ fn execute_selected(fmt: &str, dir: Option<&std::path::Path>, opts: &ConvertOpti
     Ok(())
 }
 
-fn execute_batch(fmt: &str, dir: &std::path::Path, recursive: bool, opts: &ConvertOptions, stats: bool) -> Result<()> {
+fn execute_batch(
+    fmt: &str,
+    dir: &std::path::Path,
+    recursive: bool,
+    opts: &ConvertOptions,
+    stats: bool,
+    json: bool,
+    cmd_name: &str,
+) -> Result<()> {
     let batch = convert_directory(dir, fmt, recursive, opts)?;
+    if json {
+        emit_convert_batch_json(cmd_name, opts.dry_run, &batch)?;
+        if batch.failed_count() > 0 {
+            bail!("One or more conversions failed.");
+        }
+        return Ok(());
+    }
     print_batch_summary(&batch, opts.dry_run);
     if stats && !opts.dry_run && batch.converted_count() > 0 {
         print_savings(batch.total_source_bytes(), batch.total_target_bytes());
@@ -250,7 +316,7 @@ fn execute_batch(fmt: &str, dir: &std::path::Path, recursive: bool, opts: &Conve
     Ok(())
 }
 
-pub fn run_img(args: ImgArgs) -> Result<()> {
+pub fn run_img(args: ImgArgs, json: bool) -> Result<()> {
     let chosen = usize::from(args.name.is_some())
         + usize::from(args.selected)
         + usize::from(args.all_images);
@@ -276,22 +342,22 @@ pub fn run_img(args: ImgArgs) -> Result<()> {
         clear_original: args.clear_original,
         overwrite: args.overwrite,
         jobs: args.jobs.or(cfg.img.jobs),
-        show_progress: true,
+        show_progress: !json,
     };
 
     if args.all_images {
         let dir = args.directory.unwrap_or_else(|| PathBuf::from("."));
-        execute_batch(&format, &dir, args.recursive, &opts, stats)
+        execute_batch(&format, &dir, args.recursive, &opts, stats, json, "img")
     } else if args.selected {
-        execute_selected(&format, args.directory.as_deref(), &opts, stats)
+        execute_selected(&format, args.directory.as_deref(), &opts, stats, json, "img")
     } else {
         let dir = args.directory.unwrap_or_else(|| PathBuf::from("."));
         let name = args.name.as_deref().unwrap();
-        execute_single(&format, name, &dir, &opts, stats)
+        execute_single(&format, name, &dir, &opts, stats, json, "img")
     }
 }
 
-pub fn run_webp(args: WebpArgs) -> Result<()> {
+pub fn run_webp(args: WebpArgs, json: bool) -> Result<()> {
     let chosen = usize::from(args.name.is_some())
         + usize::from(args.selected)
         + usize::from(args.all_images);
@@ -314,17 +380,17 @@ pub fn run_webp(args: WebpArgs) -> Result<()> {
         clear_original: args.clear_original,
         overwrite: args.overwrite,
         jobs: args.jobs.or(cfg.img.jobs),
-        show_progress: true,
+        show_progress: !json,
     };
 
     if args.all_images {
         let dir = args.directory.unwrap_or_else(|| PathBuf::from("."));
-        execute_batch("webp", &dir, args.recursive, &opts, stats)
+        execute_batch("webp", &dir, args.recursive, &opts, stats, json, "webp")
     } else if args.selected {
-        execute_selected("webp", args.directory.as_deref(), &opts, stats)
+        execute_selected("webp", args.directory.as_deref(), &opts, stats, json, "webp")
     } else {
         let dir = args.directory.unwrap_or_else(|| PathBuf::from("."));
         let name = args.name.as_deref().unwrap_or("img");
-        execute_single("webp", name, &dir, &opts, stats)
+        execute_single("webp", name, &dir, &opts, stats, json, "webp")
     }
 }

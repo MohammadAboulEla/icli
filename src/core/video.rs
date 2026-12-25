@@ -13,6 +13,7 @@ use std::time::Duration;
 use anyhow::{bail, Context, Result};
 use indicatif::{ProgressBar, ProgressStyle};
 use rayon::prelude::*;
+use serde::Serialize;
 
 use crate::config::{
     HwAccel, VideoCodec, VideoEncoder, VideoProfile, VALID_FFMPEG_PRESETS, VALID_NVENC_PRESETS,
@@ -227,7 +228,7 @@ pub struct VideoOptions {
     pub show_progress: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct VideoFileResult {
     pub source: PathBuf,
     pub target: Option<PathBuf>,
@@ -278,7 +279,7 @@ impl VideoFileResult {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize)]
 pub struct BatchVideoResult {
     pub results: Vec<VideoFileResult>,
 }

@@ -45,11 +45,21 @@ pub enum ConfigCommand {
     Edit,
 }
 
-pub fn run_config(cmd: ConfigCommand) -> Result<()> {
+pub fn run_config(cmd: ConfigCommand, json: bool) -> Result<()> {
     match cmd {
         ConfigCommand::List => {
             let cfg = load_config()?;
-            for entry in list_entries(&cfg) {
+            let entries = list_entries(&cfg);
+            if json {
+                let payload = serde_json::json!({
+                    "command": "config",
+                    "action": "list",
+                    "entries": entries,
+                });
+                println!("{}", serde_json::to_string_pretty(&payload)?);
+                return Ok(());
+            }
+            for entry in entries {
                 let tag = if entry.source == "config" {
                     format!("[{}]", entry.source).green().to_string()
                 } else {
@@ -60,7 +70,30 @@ pub fn run_config(cmd: ConfigCommand) -> Result<()> {
         }
         ConfigCommand::Get { key } => {
             let cfg = load_config()?;
-            match get_value(&cfg, &key)? {
+            let configured = get_value(&cfg, &key)?;
+            if json {
+                let (value, source) = match configured {
+                    Some(v) => (v, "config"),
+                    None => {
+                        let default_val = list_entries(&cfg)
+                            .into_iter()
+                            .find(|e| e.key == key)
+                            .map(|e| e.value)
+                            .unwrap_or_default();
+                        (default_val, "default")
+                    }
+                };
+                let payload = serde_json::json!({
+                    "command": "config",
+                    "action": "get",
+                    "key": key,
+                    "value": value,
+                    "source": source,
+                });
+                println!("{}", serde_json::to_string_pretty(&payload)?);
+                return Ok(());
+            }
+            match configured {
                 Some(val) => println!("{val}"),
                 None => {
                     let default_val = list_entries(&cfg)
@@ -76,19 +109,42 @@ pub fn run_config(cmd: ConfigCommand) -> Result<()> {
             let mut cfg = load_config()?;
             set_value(&mut cfg, &key, &value)?;
             save_config(&cfg)?;
+            if json {
+                let payload = serde_json::json!({
+                    "command": "config",
+                    "action": "set",
+                    "key": key,
+                    "value": value,
+                });
+                println!("{}", serde_json::to_string_pretty(&payload)?);
+                return Ok(());
+            }
             println!("{} {key} = {value}", "Saved:".green());
         }
         ConfigCommand::Unset { key } => {
             let mut cfg = load_config()?;
-            if unset_value(&mut cfg, &key)? {
+            let removed = unset_value(&mut cfg, &key)?;
+            if removed {
                 save_config(&cfg)?;
+            }
+            if json {
+                let payload = serde_json::json!({
+                    "command": "config",
+                    "action": "unset",
+                    "key": key,
+                    "removed": removed,
+                });
+                println!("{}", serde_json::to_string_pretty(&payload)?);
+                return Ok(());
+            }
+            if removed {
                 println!("{} {key}", "Removed:".yellow());
             } else {
                 println!("{} {key} was not set.", "Skipped:".dimmed());
             }
         }
         ConfigCommand::Reset { yes } => {
-            if !yes {
+            if !yes && !json {
                 print!("Delete all user settings in config.toml? [y/N]: ");
                 io::stdout().flush().ok();
                 let mut answer = String::new();
@@ -98,14 +154,34 @@ pub fn run_config(cmd: ConfigCommand) -> Result<()> {
                     return Ok(());
                 }
             }
-            if reset_config()? {
+            let removed = reset_config()?;
+            if json {
+                let payload = serde_json::json!({
+                    "command": "config",
+                    "action": "reset",
+                    "removed": removed,
+                });
+                println!("{}", serde_json::to_string_pretty(&payload)?);
+                return Ok(());
+            }
+            if removed {
                 println!("{}", "Config reset to defaults.".green());
             } else {
                 println!("{}", "No config file found; already using defaults.".dimmed());
             }
         }
         ConfigCommand::Path => {
-            println!("{}", config_path()?.display());
+            let path = config_path()?;
+            if json {
+                let payload = serde_json::json!({
+                    "command": "config",
+                    "action": "path",
+                    "path": path,
+                });
+                println!("{}", serde_json::to_string_pretty(&payload)?);
+                return Ok(());
+            }
+            println!("{}", path.display());
         }
         ConfigCommand::Edit => {
             let path = config_path()?;

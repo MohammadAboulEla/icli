@@ -53,7 +53,7 @@ pub struct CleanArgs {
     pub stats: bool,
 }
 
-pub fn run_clean(args: CleanArgs) -> Result<()> {
+pub fn run_clean(args: CleanArgs, json: bool) -> Result<()> {
     let batch = if args.logs {
         clean_rename_logs(&args.directory, args.recursive, args.dry_run)?
     } else if args.fmt.eq_ignore_ascii_case("video") {
@@ -61,6 +61,19 @@ pub fn run_clean(args: CleanArgs) -> Result<()> {
     } else {
         clean_converted_originals(&args.directory, &args.fmt, args.recursive, args.dry_run)?
     };
+
+    if json {
+        let payload = serde_json::json!({
+            "command": "clean",
+            "dry_run": args.dry_run,
+            "cleaned": batch.cleaned_count(),
+            "skipped": batch.skipped_count(),
+            "freed_bytes": batch.total_freed_bytes(),
+            "files": batch.results,
+        });
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+        return Ok(());
+    }
 
     if batch.results.is_empty() {
         let msg = if args.logs {

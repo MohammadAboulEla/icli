@@ -66,3 +66,65 @@ where
         println!("  - {} ({message})", path.display());
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use crate::core::cleaner::{CleanStatus, FileCleanResult};
+    use crate::core::converter::{ConversionStatus, FileConversionResult};
+    use crate::core::renamer::{RenameOp, RenameStatus};
+    use crate::core::restore::{RestoreOp, RestoreStatus};
+    use crate::core::video::VideoFileResult;
+
+    #[test]
+    fn result_structs_serialize_with_snake_case_status() {
+        let conv = FileConversionResult {
+            source: PathBuf::from("a.png"),
+            target: Some(PathBuf::from("a.webp")),
+            status: ConversionStatus::Converted,
+            message: "ok".to_string(),
+            source_bytes: 100,
+            target_bytes: 40,
+        };
+        let conv_json = serde_json::to_value(&conv).unwrap();
+        assert_eq!(conv_json["status"], "converted");
+
+        let vid = VideoFileResult {
+            source: PathBuf::from("v.mp4"),
+            target: None,
+            status: ConversionStatus::Skipped,
+            message: "exists".to_string(),
+            command_preview: None,
+            source_bytes: 1000,
+            target_bytes: 0,
+        };
+        assert_eq!(serde_json::to_value(&vid).unwrap()["status"], "skipped");
+
+        let cln = FileCleanResult {
+            source: PathBuf::from("old.png"),
+            matched_target: Some(PathBuf::from("old.webp")),
+            status: CleanStatus::Cleaned,
+            message: "ok".to_string(),
+            bytes: 50,
+        };
+        assert_eq!(serde_json::to_value(&cln).unwrap()["status"], "cleaned");
+
+        let ren = RenameOp {
+            source: PathBuf::from("a.jpg"),
+            target: PathBuf::from("b.jpg"),
+            status: RenameStatus::Renamed,
+            message: String::new(),
+        };
+        assert_eq!(serde_json::to_value(&ren).unwrap()["status"], "renamed");
+
+        let rst = RestoreOp {
+            source: PathBuf::from("icli_archive/a.jpg"),
+            target: PathBuf::from("a.jpg"),
+            swapped: vec![],
+            status: RestoreStatus::Restored,
+            message: "ok".to_string(),
+        };
+        assert_eq!(serde_json::to_value(&rst).unwrap()["status"], "restored");
+    }
+}

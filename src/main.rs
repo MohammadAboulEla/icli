@@ -20,13 +20,22 @@ fn main() {
         },
     };
 
+    let json_mode = cli.json;
     let result = icli::cli::run(cli);
     if icli::core::cancel::is_cancelled() {
-        eprintln!("{} Operation cancelled by user.", "Cancelled:".yellow().bold());
+        if json_mode {
+            eprintln!("{}", serde_json::json!({ "error": "cancelled" }));
+        } else {
+            eprintln!("{} Operation cancelled by user.", "Cancelled:".yellow().bold());
+        }
         std::process::exit(130);
     }
     if let Err(err) = result {
-        eprintln!("{} {err}", "Error:".red().bold());
+        if json_mode {
+            eprintln!("{}", serde_json::json!({ "error": err.to_string() }));
+        } else {
+            eprintln!("{} {err}", "Error:".red().bold());
+        }
         std::process::exit(1);
     }
 }
