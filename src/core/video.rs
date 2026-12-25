@@ -704,6 +704,51 @@ fn quote_preview_arg(arg: &OsString) -> String {
     }
 }
 
+/// Format a concise one-line summary of the resolved encoding settings.
+pub fn describe_video_settings(opts: &VideoOptions) -> Result<String> {
+    let (encoder, crf, preset, audio_bitrate) = validate_options(opts)?;
+    let mut parts: Vec<String> = Vec::new();
+
+    if opts.mute_only {
+        parts.push("stream-copy (mute only, -an)".to_string());
+    } else {
+        let hw_label = if encoder.is_nvenc() { "GPU" } else { "CPU" };
+        let q_label = if encoder.is_nvenc() { "cq" } else { "crf" };
+        let audio_label = if opts.no_audio {
+            "none".to_string()
+        } else {
+            audio_bitrate
+        };
+        parts.push(format!("{} ({hw_label})", encoder.ffmpeg_name()));
+        parts.push(format!("profile: {}", opts.profile));
+        parts.push(format!("{q_label}: {crf}"));
+        parts.push(format!("preset: {preset}"));
+        parts.push(format!("audio: {audio_label}"));
+    }
+
+    if let Some(h) = opts.scale {
+        parts.push(format!("scale: {h}p"));
+    }
+    if let Some(fps) = opts.fps {
+        parts.push(format!("fps: {fps}"));
+    }
+    match (opts.trim.start_secs, opts.trim.duration_secs) {
+        (Some(start), Some(dur)) => parts.push(format!(
+            "trim: from {}s for {}s",
+            format_seconds(start),
+            format_seconds(dur)
+        )),
+        (Some(start), None) => parts.push(format!("trim: from {}s", format_seconds(start))),
+        (None, Some(dur)) => parts.push(format!("trim: for {}s", format_seconds(dur))),
+        (None, None) => {}
+    }
+    if opts.jobs > 1 {
+        parts.push(format!("jobs: {}", opts.jobs));
+    }
+
+    Ok(parts.join(" | "))
+}
+
 /// Format a human-readable ffmpeg command line for `--dry-run` preview.
 pub fn format_ffmpeg_command(source: &Path, target: &Path, opts: &VideoOptions) -> Result<String> {
     let args = build_ffmpeg_args(source, target, opts)?;
@@ -1409,6 +1454,31 @@ mod tests {
         assert!(av1_args.contains(&"libsvtav1".to_string()));
         assert!(av1_args.contains(&"35".to_string()));
         assert!(av1_args.contains(&"6".to_string()));
+    }
+
+    #[test]
+    fn describes_video_settings_for_gpu_cpu_and_mute() {
+        let mut opts = default_opts();
+        opts.codec = VideoCodec::Hevc;
+        opts.hw = HwAccel::Nvenc;
+        let gpu_desc = describe_video_settings(&opts).unwrap();
+        assert!(gpu_desc.contains("hevc_nvenc (GPU)"));
+        assert!(gpu_desc.contains("cq: 32"));
+        assert!(gpu_desc.contains("preset: p7"));
+
+        opts.codec = VideoCodec::H264;
+        opts.hw = HwAccel::Cpu;
+        opts.scale = Some(720);
+        let cpu_desc = describe_video_settings(&opts).unwrap();
+        assert!(cpu_desc.contains("libx264 (CPU)"));
+        assert!(cpu_desc.contains("crf: 28"));
+        assert!(cpu_desc.contains("scale: 720p"));
+
+        let mut mute_opts = default_opts();
+        mute_opts.mute_only = true;
+        assert!(describe_video_settings(&mute_opts)
+            .unwrap()
+            .contains("stream-copy (mute only, -an)"));
     }
 
     #[test]

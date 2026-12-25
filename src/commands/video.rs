@@ -10,10 +10,10 @@ use crate::config::{HwAccel, VideoCodec, VideoProfile, DEFAULT_VIDEO_MUTE_SUFFIX
 use crate::core::converter::ConversionStatus;
 use crate::core::explorer::get_selected_videos;
 use crate::core::files::resolve_video_path;
-use crate::core::user_config::load_config;
+use crate::core::user_config::{load_config, resolve_stats};
 use crate::core::video::{
-    compress_directory, compress_files, compress_video, resolve_trim, BatchVideoResult,
-    VideoFileResult, VideoOptions,
+    compress_directory, compress_files, compress_video, describe_video_settings, resolve_trim,
+    BatchVideoResult, VideoFileResult, VideoOptions,
 };
 use crate::ui::{file_name, print_failed_files, print_savings};
 
@@ -135,9 +135,13 @@ pub struct VideoArgs {
     #[arg(long)]
     pub dry_run: bool,
 
-    /// Show space saved after compression.
-    #[arg(long)]
+    /// Show space saved after compression (enabled by default).
+    #[arg(long, conflicts_with = "no_stats")]
     pub stats: bool,
+
+    /// Hide space-saved statistics.
+    #[arg(long = "no-stats")]
+    pub no_stats: bool,
 }
 
 fn print_single_result(result: &VideoFileResult) {
@@ -257,7 +261,7 @@ pub fn run_video(args: VideoArgs, json: bool) -> Result<()> {
             None => HwAccel::Auto,
         },
     };
-    let stats = args.stats || cfg.general.stats.unwrap_or(false);
+    let stats = resolve_stats(args.stats, args.no_stats, &cfg);
 
     let suffix = args.suffix.unwrap_or_else(|| {
         if args.mute {
@@ -290,6 +294,11 @@ pub fn run_video(args: VideoArgs, json: bool) -> Result<()> {
         jobs: args.jobs.or(cfg.video.jobs).unwrap_or(1),
         show_progress: !json,
     };
+
+    if !json {
+        let summary = describe_video_settings(&opts)?;
+        println!("{} {summary}", "Encoding:".cyan().bold());
+    }
 
     if args.all_videos {
         let dir = args.directory.unwrap_or_else(|| PathBuf::from("."));

@@ -48,9 +48,13 @@ pub struct CleanArgs {
     #[arg(long)]
     pub dry_run: bool,
 
-    /// Show total space freed.
-    #[arg(long)]
+    /// Show total space freed (enabled by default).
+    #[arg(long, conflicts_with = "no_stats")]
     pub stats: bool,
+
+    /// Hide space-freed statistics.
+    #[arg(long = "no-stats")]
+    pub no_stats: bool,
 }
 
 pub fn run_clean(args: CleanArgs, json: bool) -> Result<()> {
@@ -129,7 +133,7 @@ pub fn run_clean(args: CleanArgs, json: bool) -> Result<()> {
     );
 
     let cfg = crate::core::user_config::load_config()?;
-    let stats = args.stats || cfg.general.stats.unwrap_or(false);
+    let stats = crate::core::user_config::resolve_stats(args.stats, args.no_stats, &cfg);
     if stats && !args.dry_run && batch.total_freed_bytes() > 0 {
         println!(
             "{} {}",

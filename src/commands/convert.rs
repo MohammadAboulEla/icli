@@ -6,14 +6,14 @@ use anyhow::{bail, Result};
 use clap::Args;
 use owo_colors::OwoColorize;
 
-use crate::config::DEFAULT_WEBP_QUALITY;
+use crate::config::{resolve_spec, FormatSpec, DEFAULT_WEBP_QUALITY, WEBP_SPEC};
 use crate::core::converter::{
     convert_directory, convert_files, convert_image, BatchConversionResult, ConversionStatus,
     ConvertOptions, FileConversionResult,
 };
 use crate::core::explorer::get_selected_files;
 use crate::core::files::resolve_image_path;
-use crate::core::user_config::load_config;
+use crate::core::user_config::{load_config, resolve_stats};
 use crate::ui::{file_name, print_failed_files, print_savings};
 
 const IMG_EXAMPLES: &str = "\
@@ -86,9 +86,13 @@ pub struct ImgArgs {
     #[arg(long)]
     pub dry_run: bool,
 
-    /// Show space saved after conversion.
-    #[arg(long)]
+    /// Show space saved after conversion (enabled by default).
+    #[arg(long, conflicts_with = "no_stats")]
     pub stats: bool,
+
+    /// Hide space-saved statistics.
+    #[arg(long = "no-stats")]
+    pub no_stats: bool,
 }
 
 #[derive(Debug, Args)]
@@ -141,9 +145,13 @@ pub struct WebpArgs {
     #[arg(long)]
     pub dry_run: bool,
 
-    /// Show space saved after conversion.
-    #[arg(long)]
+    /// Show space saved after conversion (enabled by default).
+    #[arg(long, conflicts_with = "no_stats")]
     pub stats: bool,
+
+    /// Hide space-saved statistics.
+    #[arg(long = "no-stats")]
+    pub no_stats: bool,
 }
 
 fn print_single_result(result: &FileConversionResult) {
@@ -316,6 +324,28 @@ fn execute_batch(
     Ok(())
 }
 
+fn print_conversion_banner(spec: FormatSpec, opts: &ConvertOptions) {
+    let q_part = if opts.lossless {
+        "lossless".to_string()
+    } else if spec.supports_quality {
+        format!(
+            "quality: {}",
+            opts.quality.or(spec.default_quality).unwrap_or(90)
+        )
+    } else {
+        "lossless".to_string()
+    };
+    let threads = opts
+        .jobs
+        .map(|j| j.to_string())
+        .unwrap_or_else(|| "auto".to_string());
+    println!(
+        "{} {} | {q_part} | threads: {threads}",
+        "Converting:".cyan().bold(),
+        spec.display_name
+    );
+}
+
 pub fn run_img(args: ImgArgs, json: bool) -> Result<()> {
     let chosen = usize::from(args.name.is_some())
         + usize::from(args.selected)
@@ -328,11 +358,11 @@ pub fn run_img(args: ImgArgs, json: bool) -> Result<()> {
     }
 
     let cfg = load_config()?;
+    let stats = resolve_stats(args.stats, args.no_stats, &cfg);
     let format = args
         .format
         .or(cfg.img.format)
         .unwrap_or_else(|| "webp".to_string());
-    let stats = args.stats || cfg.general.stats.unwrap_or(false);
 
     let opts = ConvertOptions {
         quality: args.quality.or(cfg.img.quality),
@@ -344,6 +374,11 @@ pub fn run_img(args: ImgArgs, json: bool) -> Result<()> {
         jobs: args.jobs.or(cfg.img.jobs),
         show_progress: !json,
     };
+
+    if !json {
+        let spec = resolve_spec(&format)?;
+        print_conversion_banner(spec, &opts);
+    }
 
     if args.all_images {
         let dir = args.directory.unwrap_or_else(|| PathBuf::from("."));
@@ -370,7 +405,7 @@ pub fn run_webp(args: WebpArgs, json: bool) -> Result<()> {
         .quality
         .or(cfg.webp.quality)
         .unwrap_or(DEFAULT_WEBP_QUALITY);
-    let stats = args.stats || cfg.general.stats.unwrap_or(false);
+    let stats = resolve_stats(args.stats, args.no_stats, &cfg);
 
     let opts = ConvertOptions {
         quality: Some(quality),
@@ -382,6 +417,10 @@ pub fn run_webp(args: WebpArgs, json: bool) -> Result<()> {
         jobs: args.jobs.or(cfg.img.jobs),
         show_progress: !json,
     };
+
+    if !json {
+        print_conversion_banner(WEBP_SPEC, &opts);
+    }
 
     if args.all_images {
         let dir = args.directory.unwrap_or_else(|| PathBuf::from("."));

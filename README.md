@@ -11,7 +11,7 @@ A clean, fast, multi-purpose personal CLI toolkit written in Rust for image conv
 - **Machine-readable output (`--json`):** Global flag on every command that disables colors and progress bars and prints structured JSON.
 - **Restore & swap (`icli restore`):** Restore archived originals from `icli_archive` (or legacy `safe_to_delete`), appending `_original` on name conflicts or using `--swap` to trade originals back with converted/compressed copies.
 - **Collision-safe renaming:** Sequential (`seq`), random (`random`), and suffix stripping (`strip`) across `images`, `videos`, or `all` via `--type` / `-t`, with multi-step undo history (`.icli_rename_log.json`).
-- **Windows integration & UX:** Native File Explorer selection lookup (`-s` / `--selected`) via COM, progress bars (`indicatif`), `--dry-run` previews, and `--stats` size-savings reports.
+- **Windows integration & UX:** Native File Explorer selection lookup (`-s` / `--selected`) via COM, progress bars (`indicatif`), `--dry-run` previews, live encoding/conversion settings banner, and size-savings reports enabled by default (`--no-stats` to hide).
 
 ## Video Profiles
 

@@ -8,7 +8,7 @@ use owo_colors::OwoColorize;
 
 use crate::config::MediaType;
 use crate::core::dedupe::{dedupe_directory, KeepPolicy};
-use crate::core::user_config::load_config;
+use crate::core::user_config::{load_config, resolve_stats};
 use crate::ui::format_bytes;
 
 const DEDUPE_EXAMPLES: &str = "\
@@ -41,14 +41,18 @@ pub struct DedupeArgs {
     #[arg(long)]
     pub dry_run: bool,
 
-    /// Show total space reclaimed by archiving duplicates.
-    #[arg(long)]
+    /// Show total space reclaimed by archiving duplicates (enabled by default).
+    #[arg(long, conflicts_with = "no_stats")]
     pub stats: bool,
+
+    /// Hide space-reclaimed statistics.
+    #[arg(long = "no-stats")]
+    pub no_stats: bool,
 }
 
 pub fn run_dedupe(args: DedupeArgs, json: bool) -> Result<()> {
     let cfg = load_config()?;
-    let stats = args.stats || cfg.general.stats.unwrap_or(false);
+    let stats = resolve_stats(args.stats, args.no_stats, &cfg);
     let batch = dedupe_directory(
         &args.directory,
         args.media_type,

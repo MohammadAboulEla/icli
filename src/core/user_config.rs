@@ -356,6 +356,17 @@ pub fn unset_value(cfg: &mut UserConfig, key: &str) -> Result<bool> {
     Ok(was_set)
 }
 
+/// Resolve whether stats should be shown (CLI flags override config; built-in default is `true`).
+pub fn resolve_stats(stats_flag: bool, no_stats_flag: bool, cfg: &UserConfig) -> bool {
+    if no_stats_flag {
+        false
+    } else if stats_flag {
+        true
+    } else {
+        cfg.general.stats.unwrap_or(true)
+    }
+}
+
 /// List all supported keys with their effective value and source (`config` or `default`).
 pub fn list_entries(cfg: &UserConfig) -> Vec<ConfigEntry> {
     fn entry(key: &str, configured: Option<String>, default: &str) -> ConfigEntry {
@@ -406,7 +417,7 @@ pub fn list_entries(cfg: &UserConfig) -> Vec<ConfigEntry> {
         entry(
             "general.stats",
             cfg.general.stats.map(|v| v.to_string()),
-            "false",
+            "true",
         ),
     ]
 }
