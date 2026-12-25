@@ -44,9 +44,6 @@ pub struct VideoConfig {
     pub profile: Option<String>,
     pub codec: Option<String>,
     pub hw: Option<String>,
-    pub crf: Option<u8>,
-    pub preset: Option<String>,
-    pub audio_bitrate: Option<String>,
     pub suffix: Option<String>,
     pub jobs: Option<usize>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -57,6 +54,23 @@ impl VideoConfig {
     pub fn profile_override(&self, profile: VideoProfile) -> Option<&VideoProfileOverride> {
         self.profiles.get(&profile.to_string())
     }
+}
+
+/// Resolve the active video encoder from the user's configured codec and hardware acceleration mode.
+pub fn resolved_video_encoder(cfg: &UserConfig) -> crate::config::VideoEncoder {
+    let codec = cfg
+        .video
+        .codec
+        .as_deref()
+        .and_then(|s| VideoCodec::from_str(s, true).ok())
+        .unwrap_or(VideoCodec::Hevc);
+    let hw = cfg
+        .video
+        .hw
+        .as_deref()
+        .and_then(|s| HwAccel::from_str(s, true).ok())
+        .unwrap_or(HwAccel::Auto);
+    crate::core::video::resolve_encoder(codec, hw)
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -275,19 +289,6 @@ pub fn validate_config(cfg: &UserConfig) -> Result<()> {
         HwAccel::from_str(h, true)
             .map_err(|_| anyhow::anyhow!("Invalid video.hw '{h}'. Expected: auto, nvenc, cpu."))?;
     }
-    if let Some(crf) = cfg.video.crf {
-        if crf > 63 {
-            bail!("video.crf must be between 0 and 63, got {crf}.");
-        }
-    }
-    if let Some(ref preset) = cfg.video.preset {
-        validate_preset(preset)?;
-    }
-    if let Some(ref ab) = cfg.video.audio_bitrate {
-        if ab.trim().is_empty() {
-            bail!("video.audio_bitrate cannot be empty.");
-        }
-    }
     if let Some(j) = cfg.video.jobs {
         if j == 0 {
             bail!("video.jobs must be at least 1.");
@@ -339,9 +340,6 @@ pub fn get_value(cfg: &UserConfig, key: &str) -> Result<Option<String>> {
         "video.profile" => cfg.video.profile.clone(),
         "video.codec" => cfg.video.codec.clone(),
         "video.hw" => cfg.video.hw.clone(),
-        "video.crf" => cfg.video.crf.map(|v| v.to_string()),
-        "video.preset" => cfg.video.preset.clone(),
-        "video.audio_bitrate" => cfg.video.audio_bitrate.clone(),
         "video.suffix" => cfg.video.suffix.clone(),
         "video.jobs" => cfg.video.jobs.map(|v| v.to_string()),
         "rename.random_length" => cfg.rename.random_length.map(|v| v.to_string()),
@@ -399,24 +397,6 @@ pub fn set_value(cfg: &mut UserConfig, key: &str, value: &str) -> Result<()> {
                 .map_err(|_| anyhow::anyhow!("Invalid video.hw '{value}'. Expected: auto, nvenc, cpu."))?;
             cfg.video.hw = Some(h.to_string());
         }
-        "video.crf" => {
-            let crf: u8 = value
-                .trim()
-                .parse()
-                .with_context(|| format!("Invalid video.crf '{value}'. Expected integer 0-63."))?;
-            if crf > 63 {
-                bail!("video.crf must be between 0 and 63, got {crf}.");
-            }
-            cfg.video.crf = Some(crf);
-        }
-        "video.preset" => cfg.video.preset = Some(validate_preset(value)?),
-        "video.audio_bitrate" => {
-            let trimmed = value.trim();
-            if trimmed.is_empty() {
-                bail!("video.audio_bitrate cannot be empty.");
-            }
-            cfg.video.audio_bitrate = Some(trimmed.to_string());
-        }
         "video.suffix" => cfg.video.suffix = Some(value.to_string()),
         "video.jobs" => cfg.video.jobs = Some(parse_positive_usize(value, "video.jobs")?),
         "rename.random_length" => {
@@ -457,9 +437,6 @@ pub fn unset_value(cfg: &mut UserConfig, key: &str) -> Result<bool> {
         "video.profile" => cfg.video.profile.take().is_some(),
         "video.codec" => cfg.video.codec.take().is_some(),
         "video.hw" => cfg.video.hw.take().is_some(),
-        "video.crf" => cfg.video.crf.take().is_some(),
-        "video.preset" => cfg.video.preset.take().is_some(),
-        "video.audio_bitrate" => cfg.video.audio_bitrate.take().is_some(),
         "video.suffix" => cfg.video.suffix.take().is_some(),
         "video.jobs" => cfg.video.jobs.take().is_some(),
         "rename.random_length" => cfg.rename.random_length.take().is_some(),
@@ -509,13 +486,6 @@ pub fn list_entries(cfg: &UserConfig) -> Vec<ConfigEntry> {
         entry("video.profile", cfg.video.profile.clone(), "tiny"),
         entry("video.codec", cfg.video.codec.clone(), "hevc"),
         entry("video.hw", cfg.video.hw.clone(), "auto"),
-        entry("video.crf", cfg.video.crf.map(|v| v.to_string()), "profile"),
-        entry("video.preset", cfg.video.preset.clone(), "profile"),
-        entry(
-            "video.audio_bitrate",
-            cfg.video.audio_bitrate.clone(),
-            "profile",
-        ),
         entry(
             "video.suffix",
             cfg.video.suffix.clone(),
@@ -610,6 +580,9 @@ mod tests {
         assert!(set_value(&mut cfg, "video.profiles.ultra.crf", "30").is_err());
         assert!(set_value(&mut cfg, "video.profiles.tiny.codec", "h264").is_err());
         assert!(set_value(&mut cfg, "video.profiles.tiny", "30").is_err());
+        assert!(set_value(&mut cfg, "video.crf", "30").is_err());
+        assert!(set_value(&mut cfg, "video.preset", "fast").is_err());
+        assert!(set_value(&mut cfg, "video.audio_bitrate", "96k").is_err());
     }
 
     #[test]

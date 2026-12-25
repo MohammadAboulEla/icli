@@ -7,9 +7,10 @@ use anyhow::{bail, Context, Result};
 use clap::Subcommand;
 use owo_colors::OwoColorize;
 
+use crate::config::VideoProfile;
 use crate::core::user_config::{
-    config_path, get_value, list_entries, load_config, reset_config, save_config, set_value,
-    unset_value,
+    config_path, get_value, list_entries, load_config, reset_config, resolved_video_encoder,
+    save_config, set_value, unset_value,
 };
 
 pub const CONFIG_EXAMPLES: &str = "\
@@ -60,13 +61,46 @@ pub fn run_config(cmd: ConfigCommand, json: bool) -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&payload)?);
                 return Ok(());
             }
-            for entry in entries {
+            for entry in entries.into_iter().filter(|e| !e.key.starts_with("video.profiles.")) {
                 let tag = if entry.source == "config" {
                     format!("[{}]", entry.source).green().to_string()
                 } else {
                     format!("[{}]", entry.source).dimmed().to_string()
                 };
                 println!("{:<22} = {:<14} {tag}", entry.key, entry.value);
+            }
+            let encoder = resolved_video_encoder(&cfg);
+            let q_label = if encoder.is_nvenc() { "cq" } else { "crf" };
+            println!(
+                "\n{} {}",
+                "Video profiles".bold(),
+                format!("({}):", encoder.ffmpeg_name()).dimmed()
+            );
+            for profile in [
+                VideoProfile::Tiny,
+                VideoProfile::Small,
+                VideoProfile::Fast,
+                VideoProfile::Balanced,
+                VideoProfile::High,
+            ] {
+                let (def_q, def_preset, def_audio) = profile.defaults_for(encoder);
+                let ov = cfg.video.profile_override(profile);
+                let q = ov.and_then(|o| o.crf).unwrap_or(def_q);
+                let preset = ov
+                    .and_then(|o| o.preset.as_deref())
+                    .unwrap_or(def_preset);
+                let audio = ov
+                    .and_then(|o| o.audio_bitrate.as_deref())
+                    .unwrap_or(def_audio);
+                let tag = if ov.is_some() {
+                    "[config]".green().to_string()
+                } else {
+                    "[default]".dimmed().to_string()
+                };
+                println!(
+                    "  {:<10} {q_label}={q:<2}  preset={preset:<8}  audio={audio:<5}  {tag}",
+                    profile.to_string()
+                );
             }
         }
         ConfigCommand::Get { key } => {

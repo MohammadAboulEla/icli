@@ -264,18 +264,13 @@ pub fn run_video(args: VideoArgs, json: bool) -> Result<()> {
     let stats = resolve_stats(args.stats, args.no_stats, &cfg);
 
     let profile_ov = cfg.video.profile_override(profile);
-    let crf = args
-        .crf
-        .or_else(|| profile_ov.and_then(|o| o.crf))
-        .or(cfg.video.crf);
+    let crf = args.crf.or_else(|| profile_ov.and_then(|o| o.crf));
     let preset = args
         .preset
-        .or_else(|| profile_ov.and_then(|o| o.preset.clone()))
-        .or_else(|| cfg.video.preset.clone());
+        .or_else(|| profile_ov.and_then(|o| o.preset.clone()));
     let audio_bitrate = args
         .audio_bitrate
-        .or_else(|| profile_ov.and_then(|o| o.audio_bitrate.clone()))
-        .or_else(|| cfg.video.audio_bitrate.clone());
+        .or_else(|| profile_ov.and_then(|o| o.audio_bitrate.clone()));
 
     let suffix = args.suffix.unwrap_or_else(|| {
         if args.mute {
