@@ -6,4 +6,5 @@ pub mod files;
 pub mod renamer;
 pub mod restore;
 pub mod safe_delete;
+pub mod user_config;
 pub mod video;

@@ -13,6 +13,7 @@ use crate::core::converter::{
 };
 use crate::core::explorer::get_selected_files;
 use crate::core::files::resolve_image_path;
+use crate::core::user_config::load_config;
 use crate::ui::{file_name, print_failed_files, print_savings};
 
 const IMG_EXAMPLES: &str = "\
@@ -45,9 +46,9 @@ pub struct ImgArgs {
     #[arg(short = 's', long)]
     pub selected: bool,
 
-    /// Target format: webp, jpg, jpeg, png.
-    #[arg(short = 'f', long = "format", default_value = "webp")]
-    pub format: String,
+    /// Target format: webp, jpg, jpeg, png (default: webp or config.toml).
+    #[arg(short = 'f', long = "format")]
+    pub format: Option<String>,
 
     /// Output quality (1-100; default 90 WEBP, 95 JPG).
     #[arg(short = 'q', long)]
@@ -104,9 +105,9 @@ pub struct WebpArgs {
     #[arg(short = 's', long)]
     pub selected: bool,
 
-    /// Output WEBP quality (1-100).
-    #[arg(short = 'q', long, default_value_t = DEFAULT_WEBP_QUALITY)]
-    pub quality: u8,
+    /// Output WEBP quality (1-100; default: 90 or config.toml).
+    #[arg(short = 'q', long)]
+    pub quality: Option<u8>,
 
     /// Use lossless compression (WEBP only).
     #[arg(long)]
@@ -260,26 +261,33 @@ pub fn run_img(args: ImgArgs) -> Result<()> {
         bail!("Specify an image name, --selected, or --all.");
     }
 
+    let cfg = load_config()?;
+    let format = args
+        .format
+        .or(cfg.img.format)
+        .unwrap_or_else(|| "webp".to_string());
+    let stats = args.stats || cfg.general.stats.unwrap_or(false);
+
     let opts = ConvertOptions {
-        quality: args.quality,
+        quality: args.quality.or(cfg.img.quality),
         lossless: args.lossless,
         output_dir: args.output_dir,
         dry_run: args.dry_run,
         clear_original: args.clear_original,
         overwrite: args.overwrite,
-        jobs: args.jobs,
+        jobs: args.jobs.or(cfg.img.jobs),
         show_progress: true,
     };
 
     if args.all_images {
         let dir = args.directory.unwrap_or_else(|| PathBuf::from("."));
-        execute_batch(&args.format, &dir, args.recursive, &opts, args.stats)
+        execute_batch(&format, &dir, args.recursive, &opts, stats)
     } else if args.selected {
-        execute_selected(&args.format, args.directory.as_deref(), &opts, args.stats)
+        execute_selected(&format, args.directory.as_deref(), &opts, stats)
     } else {
         let dir = args.directory.unwrap_or_else(|| PathBuf::from("."));
         let name = args.name.as_deref().unwrap();
-        execute_single(&args.format, name, &dir, &opts, args.stats)
+        execute_single(&format, name, &dir, &opts, stats)
     }
 }
 
@@ -291,25 +299,32 @@ pub fn run_webp(args: WebpArgs) -> Result<()> {
         bail!("Choose only one target: an image name, --selected, or --all.");
     }
 
+    let cfg = load_config()?;
+    let quality = args
+        .quality
+        .or(cfg.webp.quality)
+        .unwrap_or(DEFAULT_WEBP_QUALITY);
+    let stats = args.stats || cfg.general.stats.unwrap_or(false);
+
     let opts = ConvertOptions {
-        quality: Some(args.quality),
+        quality: Some(quality),
         lossless: args.lossless,
         output_dir: args.output_dir,
         dry_run: args.dry_run,
         clear_original: args.clear_original,
         overwrite: args.overwrite,
-        jobs: args.jobs,
+        jobs: args.jobs.or(cfg.img.jobs),
         show_progress: true,
     };
 
     if args.all_images {
         let dir = args.directory.unwrap_or_else(|| PathBuf::from("."));
-        execute_batch("webp", &dir, args.recursive, &opts, args.stats)
+        execute_batch("webp", &dir, args.recursive, &opts, stats)
     } else if args.selected {
-        execute_selected("webp", args.directory.as_deref(), &opts, args.stats)
+        execute_selected("webp", args.directory.as_deref(), &opts, stats)
     } else {
         let dir = args.directory.unwrap_or_else(|| PathBuf::from("."));
         let name = args.name.as_deref().unwrap_or("img");
-        execute_single("webp", name, &dir, &opts, args.stats)
+        execute_single("webp", name, &dir, &opts, stats)
     }
 }

@@ -499,12 +499,12 @@ mod tests {
         assert!(img.contains("╭─ Options "));
         assert!(img.contains("--format"));
         assert!(img.contains("--clear-original"));
-        assert!(img.contains("[default: webp]"));
+        assert!(img.contains("default: webp"));
         assert!(img.contains("Examples:"));
 
         let webp = render_help_for_args(&["icli".into(), "webp".into(), "--help".into()]);
         assert!(webp.contains("╭─ Arguments "));
-        assert!(webp.contains("[default: 90]"));
+        assert!(webp.contains("default: 90"));
         assert!(webp.contains("<path>"));
         assert!(webp.contains("<int>"));
 
@@ -529,7 +529,7 @@ mod tests {
 
         let video = render_help_for_args(&["icli".into(), "video".into(), "--help".into()]);
         assert!(video.contains("╭─ Arguments "));
-        assert!(video.contains("[default: tiny]"));
+        assert!(video.contains("default: tiny"));
         assert!(video.contains("--no-audio"));
         assert!(video.contains("--mute"));
         assert!(video.contains("--force"));

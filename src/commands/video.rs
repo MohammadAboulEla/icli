@@ -3,13 +3,14 @@
 use std::path::PathBuf;
 
 use anyhow::{bail, Result};
-use clap::Args;
+use clap::{Args, ValueEnum};
 use owo_colors::OwoColorize;
 
 use crate::config::{HwAccel, VideoCodec, VideoProfile, DEFAULT_VIDEO_MUTE_SUFFIX, DEFAULT_VIDEO_SUFFIX};
 use crate::core::converter::ConversionStatus;
 use crate::core::explorer::get_selected_videos;
 use crate::core::files::resolve_video_path;
+use crate::core::user_config::load_config;
 use crate::core::video::{
     compress_directory, compress_files, compress_video, resolve_trim, BatchVideoResult,
     VideoFileResult, VideoOptions,
@@ -42,17 +43,17 @@ pub struct VideoArgs {
     #[arg(short = 's', long)]
     pub selected: bool,
 
-    /// Profile: tiny, small, fast, balanced, high.
-    #[arg(short = 'p', long, value_enum, default_value_t = VideoProfile::Tiny)]
-    pub profile: VideoProfile,
+    /// Profile: tiny, small, fast, balanced, high (default: tiny or config.toml).
+    #[arg(short = 'p', long, value_enum)]
+    pub profile: Option<VideoProfile>,
 
     /// Video codec: hevc (default), h264, or av1.
-    #[arg(long, value_enum, default_value_t = VideoCodec::Hevc)]
-    pub codec: VideoCodec,
+    #[arg(long, value_enum)]
+    pub codec: Option<VideoCodec>,
 
     /// Hardware acceleration: auto (default), nvenc, or cpu.
-    #[arg(long, value_enum, default_value_t = HwAccel::Auto)]
-    pub hw: HwAccel,
+    #[arg(long, value_enum)]
+    pub hw: Option<HwAccel>,
 
     /// Override CRF/CQ quality (0-51, or 0-63 for AV1; lower is higher quality).
     #[arg(long)]
@@ -127,8 +128,8 @@ pub struct VideoArgs {
     pub overwrite: bool,
 
     /// Number of videos to process in parallel.
-    #[arg(short = 'j', long, default_value_t = 1)]
-    pub jobs: usize,
+    #[arg(short = 'j', long)]
+    pub jobs: Option<usize>,
 
     /// Preview the ffmpeg command without running it.
     #[arg(long)]
@@ -216,22 +217,50 @@ pub fn run_video(args: VideoArgs) -> Result<()> {
         args.duration.as_deref(),
     )?;
 
+    let cfg = load_config()?;
+    let profile = match args.profile {
+        Some(p) => p,
+        None => match cfg.video.profile.as_deref() {
+            Some(s) => VideoProfile::from_str(s, true)
+                .map_err(|_| anyhow::anyhow!("Invalid video.profile '{s}' in config.toml."))?,
+            None => VideoProfile::Tiny,
+        },
+    };
+    let codec = match args.codec {
+        Some(c) => c,
+        None => match cfg.video.codec.as_deref() {
+            Some(s) => VideoCodec::from_str(s, true)
+                .map_err(|_| anyhow::anyhow!("Invalid video.codec '{s}' in config.toml."))?,
+            None => VideoCodec::Hevc,
+        },
+    };
+    let hw = match args.hw {
+        Some(h) => h,
+        None => match cfg.video.hw.as_deref() {
+            Some(s) => HwAccel::from_str(s, true)
+                .map_err(|_| anyhow::anyhow!("Invalid video.hw '{s}' in config.toml."))?,
+            None => HwAccel::Auto,
+        },
+    };
+    let stats = args.stats || cfg.general.stats.unwrap_or(false);
+
     let suffix = args.suffix.unwrap_or_else(|| {
         if args.mute {
-            DEFAULT_VIDEO_MUTE_SUFFIX
+            DEFAULT_VIDEO_MUTE_SUFFIX.to_string()
         } else {
-            DEFAULT_VIDEO_SUFFIX
+            cfg.video
+                .suffix
+                .unwrap_or_else(|| DEFAULT_VIDEO_SUFFIX.to_string())
         }
-        .to_string()
     });
 
     let opts = VideoOptions {
-        profile: args.profile,
-        codec: args.codec,
-        hw: args.hw,
-        crf: args.crf,
-        preset: args.preset,
-        audio_bitrate: args.audio_bitrate,
+        profile,
+        codec,
+        hw,
+        crf: args.crf.or(cfg.video.crf),
+        preset: args.preset.or(cfg.video.preset),
+        audio_bitrate: args.audio_bitrate.or(cfg.video.audio_bitrate),
         no_audio: args.no_audio,
         mute_only: args.mute,
         trim,
@@ -243,7 +272,7 @@ pub fn run_video(args: VideoArgs) -> Result<()> {
         clear_original: args.clear_original,
         force: args.force,
         dry_run: args.dry_run,
-        jobs: args.jobs,
+        jobs: args.jobs.or(cfg.video.jobs).unwrap_or(1),
         show_progress: true,
     };
 
@@ -251,7 +280,7 @@ pub fn run_video(args: VideoArgs) -> Result<()> {
         let dir = args.directory.unwrap_or_else(|| PathBuf::from("."));
         let batch = compress_directory(&dir, args.recursive, &opts)?;
         print_batch_summary(&batch, opts.dry_run);
-        if args.stats && !opts.dry_run && batch.converted_count() > 0 {
+        if stats && !opts.dry_run && batch.converted_count() > 0 {
             print_savings(batch.total_source_bytes(), batch.total_target_bytes());
         }
         if batch.failed_count() > 0 {
@@ -268,7 +297,7 @@ pub fn run_video(args: VideoArgs) -> Result<()> {
         let selected = get_selected_videos(args.directory.as_deref())?;
         let batch = compress_files(&selected, &opts, None)?;
         print_batch_summary(&batch, opts.dry_run);
-        if args.stats && !opts.dry_run && batch.converted_count() > 0 {
+        if stats && !opts.dry_run && batch.converted_count() > 0 {
             print_savings(batch.total_source_bytes(), batch.total_target_bytes());
         }
         if batch.failed_count() > 0 {
@@ -287,7 +316,7 @@ pub fn run_video(args: VideoArgs) -> Result<()> {
         let source = resolve_video_path(&dir, name)?;
         let result = compress_video(&source, &opts)?;
         print_single_result(&result);
-        if args.stats && !opts.dry_run && result.status == ConversionStatus::Converted {
+        if stats && !opts.dry_run && result.status == ConversionStatus::Converted {
             print_savings(result.source_bytes, result.target_bytes);
         }
         if result.status == ConversionStatus::Failed {

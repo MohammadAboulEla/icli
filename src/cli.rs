@@ -4,6 +4,7 @@ use anyhow::Result;
 use clap::{ArgAction, Parser, Subcommand};
 
 use crate::commands::clean::{run_clean, CleanArgs};
+use crate::commands::config::{run_config, ConfigCommand};
 use crate::commands::convert::{run_img, run_webp, ImgArgs, WebpArgs};
 use crate::commands::rename::{run_rename, RenameCommand};
 use crate::commands::restore::{run_restore, RestoreArgs};
@@ -53,6 +54,9 @@ pub enum Commands {
     /// Rename images or videos sequentially, with random IDs, strip suffixes, or undo the last batch.
     #[command(subcommand, after_help = crate::commands::rename::RENAME_EXAMPLES)]
     Rename(RenameCommand),
+    /// View or edit persistent default settings in config.toml.
+    #[command(subcommand, after_help = crate::commands::config::CONFIG_EXAMPLES)]
+    Config(ConfigCommand),
 }
 
 pub fn run(cli: Cli) -> Result<()> {
@@ -63,5 +67,6 @@ pub fn run(cli: Cli) -> Result<()> {
         Commands::Clean(args) => run_clean(args),
         Commands::Restore(args) => run_restore(args),
         Commands::Rename(cmd) => run_rename(cmd),
+        Commands::Config(cmd) => run_config(cmd),
     }
 }

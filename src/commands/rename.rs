@@ -91,8 +91,8 @@ pub enum RenameCommand {
         directory: PathBuf,
 
         /// Length of the random ID (min 4).
-        #[arg(short = 'l', long, default_value_t = DEFAULT_RANDOM_LENGTH)]
-        length: usize,
+        #[arg(short = 'l', long)]
+        length: Option<usize>,
 
         /// Optional prefix before the random ID.
         #[arg(long, default_value = "")]
@@ -265,8 +265,18 @@ pub fn run_rename(cmd: RenameCommand) -> Result<()> {
             recursive,
             dry_run,
         } => {
-            let result =
-                rename_random_typed(&directory, length, &prefix, media_type, recursive, dry_run)?;
+            let cfg = crate::core::user_config::load_config()?;
+            let resolved_len = length
+                .or(cfg.rename.random_length)
+                .unwrap_or(DEFAULT_RANDOM_LENGTH);
+            let result = rename_random_typed(
+                &directory,
+                resolved_len,
+                &prefix,
+                media_type,
+                recursive,
+                dry_run,
+            )?;
             print_rename_result(&result, "Renamed", &directory, recursive, dry_run);
             print_history_summary(&result, recursive, dry_run);
             if result.failed_count() > 0 {

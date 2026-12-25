@@ -115,7 +115,9 @@ pub fn run_clean(args: CleanArgs) -> Result<()> {
         batch.skipped_count()
     );
 
-    if args.stats && !args.dry_run && batch.total_freed_bytes() > 0 {
+    let cfg = crate::core::user_config::load_config()?;
+    let stats = args.stats || cfg.general.stats.unwrap_or(false);
+    if stats && !args.dry_run && batch.total_freed_bytes() > 0 {
         println!(
             "{} {}",
             "Freed:".cyan(),
