@@ -55,8 +55,8 @@ pub struct VideoArgs {
     #[arg(long, value_enum)]
     pub hw: Option<HwAccel>,
 
-    /// Override CRF/CQ quality (0-51, or 0-63 for AV1; lower is higher quality).
-    #[arg(long)]
+    /// Override CRF/CQ quality (0-51, or 0-63 for AV1; alias: --cq; lower is higher quality).
+    #[arg(long, alias = "cq")]
     pub crf: Option<u8>,
 
     /// Override encoder speed preset (e.g. p4..p7 for NVENC, fast..veryslow for x264/x265, 0..13 for SVT-AV1).

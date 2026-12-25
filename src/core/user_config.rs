@@ -244,10 +244,15 @@ fn parse_profile_key(key: &str) -> Result<Option<(String, &str)>> {
             "Invalid profile '{profile_raw}' in '{key}'. Expected: tiny, small, fast, balanced, high."
         )
     })?;
-    if !matches!(field, "crf" | "preset" | "audio_bitrate") {
-        bail!("Unknown profile field '{field}' in '{key}'. Expected: crf, preset, audio_bitrate.");
-    }
-    Ok(Some((profile.to_string(), field)))
+    let normalized_field = match field {
+        "crf" | "cq" => "crf",
+        "preset" => "preset",
+        "audio_bitrate" => "audio_bitrate",
+        _ => bail!(
+            "Unknown profile field '{field}' in '{key}'. Expected: crf, cq, preset, audio_bitrate."
+        ),
+    };
+    Ok(Some((profile.to_string(), normalized_field)))
 }
 
 fn validate_crf(crf: u8, label: &str) -> Result<()> {
@@ -598,6 +603,10 @@ mod tests {
         let mut loaded = load_config_from(&file).unwrap();
         assert_eq!(
             get_value(&loaded, "video.profiles.tiny.crf").unwrap(),
+            Some("36".into())
+        );
+        assert_eq!(
+            get_value(&loaded, "video.profiles.tiny.cq").unwrap(),
             Some("36".into())
         );
         assert_eq!(
