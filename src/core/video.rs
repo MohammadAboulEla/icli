@@ -200,6 +200,18 @@ where
     }
 }
 
+/// Return true if `preset` is valid for the given `encoder`'s preset family.
+pub fn is_preset_compatible(preset: &str, encoder: VideoEncoder) -> bool {
+    let norm = preset.trim().to_ascii_lowercase();
+    if encoder.is_nvenc() {
+        VALID_NVENC_PRESETS.contains(&norm.as_str())
+    } else if encoder == VideoEncoder::LibSvtAv1 {
+        norm.parse::<u8>().is_ok_and(|n| n <= 13)
+    } else {
+        VALID_FFMPEG_PRESETS.contains(&norm.as_str())
+    }
+}
+
 /// Resolve the ffmpeg encoder for the requested codec and hardware acceleration mode.
 pub fn resolve_encoder(codec: VideoCodec, hw: HwAccel) -> VideoEncoder {
     resolve_encoder_with(codec, hw, |name| available_nvenc_encoders().contains(name))

@@ -12,8 +12,9 @@ use crate::core::explorer::get_selected_videos;
 use crate::core::files::resolve_video_path;
 use crate::core::user_config::{load_config, resolve_stats};
 use crate::core::video::{
-    compress_directory, compress_files, compress_video, describe_video_settings, resolve_trim,
-    BatchVideoResult, VideoFileResult, VideoOptions,
+    compress_directory, compress_files, compress_video, describe_video_settings,
+    is_preset_compatible, resolve_encoder, resolve_trim, BatchVideoResult, VideoFileResult,
+    VideoOptions,
 };
 use crate::ui::{file_name, print_failed_files, print_savings};
 
@@ -263,11 +264,15 @@ pub fn run_video(args: VideoArgs, json: bool) -> Result<()> {
     };
     let stats = resolve_stats(args.stats, args.no_stats, &cfg);
 
+    let encoder = resolve_encoder(codec, hw);
     let profile_ov = cfg.video.profile_override(profile);
-    let crf = args.crf.or_else(|| profile_ov.and_then(|o| o.crf));
-    let preset = args
-        .preset
-        .or_else(|| profile_ov.and_then(|o| o.preset.clone()));
+    let config_quality = profile_ov.and_then(|o| if encoder.is_nvenc() { o.cq } else { o.crf });
+    let crf = args.crf.or(config_quality);
+    let config_preset = profile_ov
+        .and_then(|o| o.preset.as_deref())
+        .filter(|p| is_preset_compatible(p, encoder))
+        .map(str::to_string);
+    let preset = args.preset.or(config_preset);
     let audio_bitrate = args
         .audio_bitrate
         .or_else(|| profile_ov.and_then(|o| o.audio_bitrate.clone()));

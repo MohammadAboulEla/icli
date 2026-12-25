@@ -12,6 +12,7 @@ use crate::core::user_config::{
     config_path, get_value, list_entries, load_config, reset_config, resolved_video_encoder,
     save_config, set_value, unset_value,
 };
+use crate::core::video::is_preset_compatible;
 
 pub const CONFIG_EXAMPLES: &str = "\
 Examples:
@@ -85,14 +86,17 @@ pub fn run_config(cmd: ConfigCommand, json: bool) -> Result<()> {
             ] {
                 let (def_q, def_preset, def_audio) = profile.defaults_for(encoder);
                 let ov = cfg.video.profile_override(profile);
-                let q = ov.and_then(|o| o.crf).unwrap_or(def_q);
-                let preset = ov
+                let custom_q = ov.and_then(|o| if encoder.is_nvenc() { o.cq } else { o.crf });
+                let custom_preset = ov
                     .and_then(|o| o.preset.as_deref())
-                    .unwrap_or(def_preset);
-                let audio = ov
-                    .and_then(|o| o.audio_bitrate.as_deref())
-                    .unwrap_or(def_audio);
-                let tag = if ov.is_some() {
+                    .filter(|p| is_preset_compatible(p, encoder));
+                let custom_audio = ov.and_then(|o| o.audio_bitrate.as_deref());
+                let q = custom_q.unwrap_or(def_q);
+                let preset = custom_preset.unwrap_or(def_preset);
+                let audio = custom_audio.unwrap_or(def_audio);
+                let is_custom =
+                    custom_q.is_some() || custom_preset.is_some() || custom_audio.is_some();
+                let tag = if is_custom {
                     "[config]".green().to_string()
                 } else {
                     "[default]".dimmed().to_string()

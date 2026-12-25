@@ -25,7 +25,7 @@ Default encoder is `hevc_nvenc` (GPU via `--hw auto`) with automatic fallback to
 | `balanced` | `28` / `p6` | `23` / `medium` | `128k` | Good everyday quality and file size |
 | `high` | `23` / `p7` | `19` / `slow` | `160k` | High visual quality |
 
-> `libx264` (`--codec h264 --hw cpu`) and `libsvtav1` (`--codec av1 --hw cpu`) have their own tuned defaults. Customize any profile permanently with `icli config set video.profiles.<profile>.<cq|crf|preset|audio_bitrate>`.
+> `libx264` (`--codec h264 --hw cpu`) and `libsvtav1` (`--codec av1 --hw cpu`) have their own tuned defaults. Customize any profile permanently with `icli config set video.profiles.<profile>.<cq|crf|preset|audio_bitrate>` (`.cq` applies to GPU NVENC, `.crf` applies to CPU encoders).
 
 ## Commands
 
