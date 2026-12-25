@@ -1,5 +1,6 @@
 //! Persistent user configuration (`config.toml`) loading, validation, and editing.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -26,6 +27,19 @@ pub struct WebpConfig {
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VideoProfileOverride {
+    pub crf: Option<u8>,
+    pub preset: Option<String>,
+    pub audio_bitrate: Option<String>,
+}
+
+impl VideoProfileOverride {
+    fn is_empty(&self) -> bool {
+        self.crf.is_none() && self.preset.is_none() && self.audio_bitrate.is_none()
+    }
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct VideoConfig {
     pub profile: Option<String>,
     pub codec: Option<String>,
@@ -35,6 +49,14 @@ pub struct VideoConfig {
     pub audio_bitrate: Option<String>,
     pub suffix: Option<String>,
     pub jobs: Option<usize>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub profiles: BTreeMap<String, VideoProfileOverride>,
+}
+
+impl VideoConfig {
+    pub fn profile_override(&self, profile: VideoProfile) -> Option<&VideoProfileOverride> {
+        self.profiles.get(&profile.to_string())
+    }
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -196,6 +218,31 @@ fn validate_preset(preset: &str) -> Result<String> {
     }
 }
 
+fn parse_profile_key(key: &str) -> Result<Option<(String, &str)>> {
+    let Some(rest) = key.strip_prefix("video.profiles.") else {
+        return Ok(None);
+    };
+    let Some((profile_raw, field)) = rest.split_once('.') else {
+        bail!("Invalid profile key '{key}'. Expected video.profiles.<profile>.<crf|preset|audio_bitrate>.");
+    };
+    let profile = VideoProfile::from_str(profile_raw, true).map_err(|_| {
+        anyhow::anyhow!(
+            "Invalid profile '{profile_raw}' in '{key}'. Expected: tiny, small, fast, balanced, high."
+        )
+    })?;
+    if !matches!(field, "crf" | "preset" | "audio_bitrate") {
+        bail!("Unknown profile field '{field}' in '{key}'. Expected: crf, preset, audio_bitrate.");
+    }
+    Ok(Some((profile.to_string(), field)))
+}
+
+fn validate_crf(crf: u8, label: &str) -> Result<()> {
+    if crf > 63 {
+        bail!("{label} must be between 0 and 63, got {crf}.");
+    }
+    Ok(())
+}
+
 /// Validate all populated fields in a loaded `UserConfig`.
 pub fn validate_config(cfg: &UserConfig) -> Result<()> {
     if let Some(ref fmt) = cfg.img.format {
@@ -246,6 +293,24 @@ pub fn validate_config(cfg: &UserConfig) -> Result<()> {
             bail!("video.jobs must be at least 1.");
         }
     }
+    for (name, ov) in &cfg.video.profiles {
+        VideoProfile::from_str(name, true).map_err(|_| {
+            anyhow::anyhow!(
+                "Invalid video profile '{name}' in [video.profiles]. Expected: tiny, small, fast, balanced, high."
+            )
+        })?;
+        if let Some(crf) = ov.crf {
+            validate_crf(crf, &format!("video.profiles.{name}.crf"))?;
+        }
+        if let Some(ref preset) = ov.preset {
+            validate_preset(preset)?;
+        }
+        if let Some(ref ab) = ov.audio_bitrate {
+            if ab.trim().is_empty() {
+                bail!("video.profiles.{name}.audio_bitrate cannot be empty.");
+            }
+        }
+    }
     if let Some(len) = cfg.rename.random_length {
         if len < 4 {
             bail!("rename.random_length must be at least 4, got {len}.");
@@ -256,6 +321,16 @@ pub fn validate_config(cfg: &UserConfig) -> Result<()> {
 
 /// Read the raw configured value (if set) for `key`.
 pub fn get_value(cfg: &UserConfig, key: &str) -> Result<Option<String>> {
+    if let Some((profile, field)) = parse_profile_key(key)? {
+        let ov = cfg.video.profiles.get(&profile);
+        let val = match field {
+            "crf" => ov.and_then(|o| o.crf.map(|v| v.to_string())),
+            "preset" => ov.and_then(|o| o.preset.clone()),
+            "audio_bitrate" => ov.and_then(|o| o.audio_bitrate.clone()),
+            _ => unreachable!(),
+        };
+        return Ok(val);
+    }
     let val = match key {
         "img.format" => cfg.img.format.clone(),
         "img.quality" => cfg.img.quality.map(|v| v.to_string()),
@@ -278,6 +353,29 @@ pub fn get_value(cfg: &UserConfig, key: &str) -> Result<Option<String>> {
 
 /// Validate and set `key` to `value`.
 pub fn set_value(cfg: &mut UserConfig, key: &str, value: &str) -> Result<()> {
+    if let Some((profile, field)) = parse_profile_key(key)? {
+        let ov = cfg.video.profiles.entry(profile).or_default();
+        match field {
+            "crf" => {
+                let crf: u8 = value
+                    .trim()
+                    .parse()
+                    .with_context(|| format!("Invalid {key} '{value}'. Expected integer 0-63."))?;
+                validate_crf(crf, key)?;
+                ov.crf = Some(crf);
+            }
+            "preset" => ov.preset = Some(validate_preset(value)?),
+            "audio_bitrate" => {
+                let trimmed = value.trim();
+                if trimmed.is_empty() {
+                    bail!("{key} cannot be empty.");
+                }
+                ov.audio_bitrate = Some(trimmed.to_string());
+            }
+            _ => unreachable!(),
+        }
+        return Ok(());
+    }
     match key {
         "img.format" => {
             let spec = resolve_spec(value)?;
@@ -336,6 +434,21 @@ pub fn set_value(cfg: &mut UserConfig, key: &str, value: &str) -> Result<()> {
 
 /// Remove a user-configured key, returning true if it was previously set.
 pub fn unset_value(cfg: &mut UserConfig, key: &str) -> Result<bool> {
+    if let Some((profile, field)) = parse_profile_key(key)? {
+        let Some(ov) = cfg.video.profiles.get_mut(&profile) else {
+            return Ok(false);
+        };
+        let was_set = match field {
+            "crf" => ov.crf.take().is_some(),
+            "preset" => ov.preset.take().is_some(),
+            "audio_bitrate" => ov.audio_bitrate.take().is_some(),
+            _ => unreachable!(),
+        };
+        if ov.is_empty() {
+            cfg.video.profiles.remove(&profile);
+        }
+        return Ok(was_set);
+    }
     let was_set = match key {
         "img.format" => cfg.img.format.take().is_some(),
         "img.quality" => cfg.img.quality.take().is_some(),
@@ -384,7 +497,7 @@ pub fn list_entries(cfg: &UserConfig) -> Vec<ConfigEntry> {
         }
     }
 
-    vec![
+    let mut entries = vec![
         entry("img.format", cfg.img.format.clone(), "webp"),
         entry("img.quality", cfg.img.quality.map(|v| v.to_string()), "auto"),
         entry("img.jobs", cfg.img.jobs.map(|v| v.to_string()), "auto"),
@@ -419,7 +532,33 @@ pub fn list_entries(cfg: &UserConfig) -> Vec<ConfigEntry> {
             cfg.general.stats.map(|v| v.to_string()),
             "true",
         ),
-    ]
+    ];
+
+    for (profile, ov) in &cfg.video.profiles {
+        if let Some(crf) = ov.crf {
+            entries.push(ConfigEntry {
+                key: format!("video.profiles.{profile}.crf"),
+                value: crf.to_string(),
+                source: "config".to_string(),
+            });
+        }
+        if let Some(ref preset) = ov.preset {
+            entries.push(ConfigEntry {
+                key: format!("video.profiles.{profile}.preset"),
+                value: preset.clone(),
+                source: "config".to_string(),
+            });
+        }
+        if let Some(ref ab) = ov.audio_bitrate {
+            entries.push(ConfigEntry {
+                key: format!("video.profiles.{profile}.audio_bitrate"),
+                value: ab.clone(),
+                source: "config".to_string(),
+            });
+        }
+    }
+
+    entries
 }
 
 #[cfg(test)]
@@ -468,5 +607,41 @@ mod tests {
         assert!(set_value(&mut cfg, "video.hw", "cuda").is_err());
         assert!(set_value(&mut cfg, "rename.random_length", "2").is_err());
         assert!(set_value(&mut cfg, "general.stats", "maybe").is_err());
+        assert!(set_value(&mut cfg, "video.profiles.ultra.crf", "30").is_err());
+        assert!(set_value(&mut cfg, "video.profiles.tiny.codec", "h264").is_err());
+        assert!(set_value(&mut cfg, "video.profiles.tiny", "30").is_err());
+    }
+
+    #[test]
+    fn supports_per_profile_video_overrides() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("config.toml");
+
+        let mut cfg = UserConfig::default();
+        set_value(&mut cfg, "video.profiles.tiny.crf", "36").unwrap();
+        set_value(&mut cfg, "video.profiles.balanced.audio_bitrate", "160k").unwrap();
+        save_config_to(&file, &cfg).unwrap();
+
+        let mut loaded = load_config_from(&file).unwrap();
+        assert_eq!(
+            get_value(&loaded, "video.profiles.tiny.crf").unwrap(),
+            Some("36".into())
+        );
+        assert_eq!(
+            get_value(&loaded, "video.profiles.balanced.audio_bitrate").unwrap(),
+            Some("160k".into())
+        );
+        assert_eq!(
+            loaded.video.profile_override(VideoProfile::Tiny).and_then(|o| o.crf),
+            Some(36)
+        );
+
+        let entries = list_entries(&loaded);
+        assert!(entries
+            .iter()
+            .any(|e| e.key == "video.profiles.tiny.crf" && e.value == "36" && e.source == "config"));
+
+        assert!(unset_value(&mut loaded, "video.profiles.tiny.crf").unwrap());
+        assert!(!loaded.video.profiles.contains_key("tiny"));
     }
 }

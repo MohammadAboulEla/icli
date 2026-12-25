@@ -646,6 +646,12 @@ pub fn build_ffmpeg_args(source: &Path, output: &Path, opts: &VideoOptions) -> R
             "1".into(),
             "-rc-lookahead".into(),
             "32".into(),
+            "-multipass".into(),
+            "fullres".into(),
+            "-bf".into(),
+            "4".into(),
+            "-b_ref_mode".into(),
+            "middle".into(),
             "-pix_fmt".into(),
             "yuv420p".into(),
         ]);
@@ -1430,7 +1436,9 @@ mod tests {
                 .collect();
         assert!(args.contains(&"hevc_nvenc".to_string()));
         assert!(args.contains(&"p7".to_string()));
-        assert!(args.contains(&"32".to_string()));
+        assert!(args.contains(&"36".to_string()));
+        assert!(args.contains(&"fullres".to_string()));
+        assert!(args.contains(&"middle".to_string()));
         assert!(args.contains(&"hvc1".to_string()));
 
         opts.hw = HwAccel::Cpu;
@@ -1463,7 +1471,7 @@ mod tests {
         opts.hw = HwAccel::Nvenc;
         let gpu_desc = describe_video_settings(&opts).unwrap();
         assert!(gpu_desc.contains("hevc_nvenc (GPU)"));
-        assert!(gpu_desc.contains("cq: 32"));
+        assert!(gpu_desc.contains("cq: 36"));
         assert!(gpu_desc.contains("preset: p7"));
 
         opts.codec = VideoCodec::H264;

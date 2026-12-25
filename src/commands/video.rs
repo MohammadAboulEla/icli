@@ -263,6 +263,20 @@ pub fn run_video(args: VideoArgs, json: bool) -> Result<()> {
     };
     let stats = resolve_stats(args.stats, args.no_stats, &cfg);
 
+    let profile_ov = cfg.video.profile_override(profile);
+    let crf = args
+        .crf
+        .or_else(|| profile_ov.and_then(|o| o.crf))
+        .or(cfg.video.crf);
+    let preset = args
+        .preset
+        .or_else(|| profile_ov.and_then(|o| o.preset.clone()))
+        .or_else(|| cfg.video.preset.clone());
+    let audio_bitrate = args
+        .audio_bitrate
+        .or_else(|| profile_ov.and_then(|o| o.audio_bitrate.clone()))
+        .or_else(|| cfg.video.audio_bitrate.clone());
+
     let suffix = args.suffix.unwrap_or_else(|| {
         if args.mute {
             DEFAULT_VIDEO_MUTE_SUFFIX.to_string()
@@ -277,9 +291,9 @@ pub fn run_video(args: VideoArgs, json: bool) -> Result<()> {
         profile,
         codec,
         hw,
-        crf: args.crf.or(cfg.video.crf),
-        preset: args.preset.or(cfg.video.preset),
-        audio_bitrate: args.audio_bitrate.or(cfg.video.audio_bitrate),
+        crf,
+        preset,
+        audio_bitrate,
         no_audio: args.no_audio,
         mute_only: args.mute,
         trim,

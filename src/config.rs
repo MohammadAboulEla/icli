@@ -117,11 +117,11 @@ impl VideoProfile {
     pub fn defaults_for(self, encoder: VideoEncoder) -> (u8, &'static str, &'static str) {
         match encoder {
             VideoEncoder::HevcNvenc => match self {
-                Self::Tiny => (32, "p7", "64k"),
-                Self::Small => (30, "p6", "96k"),
-                Self::Fast => (28, "p4", "96k"),
-                Self::Balanced => (26, "p6", "128k"),
-                Self::High => (21, "p7", "160k"),
+                Self::Tiny => (36, "p7", "64k"),
+                Self::Small => (33, "p6", "96k"),
+                Self::Fast => (31, "p4", "96k"),
+                Self::Balanced => (28, "p6", "128k"),
+                Self::High => (23, "p7", "160k"),
             },
             VideoEncoder::H264Nvenc => match self {
                 Self::Tiny => (30, "p7", "64k"),

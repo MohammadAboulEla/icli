@@ -18,6 +18,7 @@ Examples:
   icli config get video.profile         # Print one configured value
   icli config set video.profile small   # Validate and save a default value
   icli config set video.codec h264      # Default to H.264 instead of HEVC
+  icli config set video.profiles.tiny.crf 36  # Override CRF/CQ for a single profile
   icli config unset video.profile       # Remove a key (revert to built-in default)
   icli config reset --yes               # Delete all user settings without prompting
   icli config path                      # Print config.toml path
@@ -96,12 +97,11 @@ pub fn run_config(cmd: ConfigCommand, json: bool) -> Result<()> {
             match configured {
                 Some(val) => println!("{val}"),
                 None => {
-                    let default_val = list_entries(&cfg)
-                        .into_iter()
-                        .find(|e| e.key == key)
-                        .map(|e| e.value)
-                        .unwrap_or_default();
-                    println!("{default_val} {}", "(default)".dimmed());
+                    if let Some(entry) = list_entries(&cfg).into_iter().find(|e| e.key == key) {
+                        println!("{} {}", entry.value, "(default)".dimmed());
+                    } else {
+                        println!("{}", "(profile default)".dimmed());
+                    }
                 }
             }
         }
