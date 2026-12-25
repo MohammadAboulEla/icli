@@ -22,6 +22,73 @@ pub const VALID_FFMPEG_PRESETS: &[&str] = &[
     "placebo",
 ];
 
+pub const VALID_NVENC_PRESETS: &[&str] = &["p1", "p2", "p3", "p4", "p5", "p6", "p7"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
+pub enum VideoCodec {
+    #[default]
+    Hevc,
+    H264,
+    Av1,
+}
+
+impl std::fmt::Display for VideoCodec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = match self {
+            Self::Hevc => "hevc",
+            Self::H264 => "h264",
+            Self::Av1 => "av1",
+        };
+        f.write_str(name)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
+pub enum HwAccel {
+    #[default]
+    Auto,
+    Nvenc,
+    Cpu,
+}
+
+impl std::fmt::Display for HwAccel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = match self {
+            Self::Auto => "auto",
+            Self::Nvenc => "nvenc",
+            Self::Cpu => "cpu",
+        };
+        f.write_str(name)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VideoEncoder {
+    HevcNvenc,
+    H264Nvenc,
+    Av1Nvenc,
+    Libx265,
+    Libx264,
+    LibSvtAv1,
+}
+
+impl VideoEncoder {
+    pub fn ffmpeg_name(self) -> &'static str {
+        match self {
+            Self::HevcNvenc => "hevc_nvenc",
+            Self::H264Nvenc => "h264_nvenc",
+            Self::Av1Nvenc => "av1_nvenc",
+            Self::Libx265 => "libx265",
+            Self::Libx264 => "libx264",
+            Self::LibSvtAv1 => "libsvtav1",
+        }
+    }
+
+    pub fn is_nvenc(self) -> bool {
+        matches!(self, Self::HevcNvenc | Self::H264Nvenc | Self::Av1Nvenc)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
 pub enum VideoProfile {
     #[default]
@@ -46,15 +113,57 @@ impl std::fmt::Display for VideoProfile {
 }
 
 impl VideoProfile {
-    /// Return default `(crf, preset, audio_bitrate)` for this profile.
-    pub fn defaults(self) -> (u8, &'static str, &'static str) {
-        match self {
-            Self::Tiny => (28, "veryslow", "64k"),
-            Self::Small => (28, "slow", "96k"),
-            Self::Fast => (26, "fast", "96k"),
-            Self::Balanced => (23, "medium", "128k"),
-            Self::High => (19, "slow", "160k"),
+    /// Return default `(crf_or_cq, preset, audio_bitrate)` for this profile and encoder.
+    pub fn defaults_for(self, encoder: VideoEncoder) -> (u8, &'static str, &'static str) {
+        match encoder {
+            VideoEncoder::HevcNvenc => match self {
+                Self::Tiny => (32, "p7", "64k"),
+                Self::Small => (30, "p6", "96k"),
+                Self::Fast => (28, "p4", "96k"),
+                Self::Balanced => (26, "p6", "128k"),
+                Self::High => (21, "p7", "160k"),
+            },
+            VideoEncoder::H264Nvenc => match self {
+                Self::Tiny => (30, "p7", "64k"),
+                Self::Small => (28, "p6", "96k"),
+                Self::Fast => (26, "p4", "96k"),
+                Self::Balanced => (24, "p6", "128k"),
+                Self::High => (19, "p7", "160k"),
+            },
+            VideoEncoder::Av1Nvenc => match self {
+                Self::Tiny => (34, "p7", "64k"),
+                Self::Small => (32, "p6", "96k"),
+                Self::Fast => (30, "p4", "96k"),
+                Self::Balanced => (28, "p6", "128k"),
+                Self::High => (23, "p7", "160k"),
+            },
+            VideoEncoder::Libx265 => match self {
+                Self::Tiny => (28, "slow", "64k"),
+                Self::Small => (26, "medium", "96k"),
+                Self::Fast => (26, "fast", "96k"),
+                Self::Balanced => (23, "medium", "128k"),
+                Self::High => (19, "slow", "160k"),
+            },
+            VideoEncoder::Libx264 => match self {
+                Self::Tiny => (28, "veryslow", "64k"),
+                Self::Small => (28, "slow", "96k"),
+                Self::Fast => (26, "fast", "96k"),
+                Self::Balanced => (23, "medium", "128k"),
+                Self::High => (19, "slow", "160k"),
+            },
+            VideoEncoder::LibSvtAv1 => match self {
+                Self::Tiny => (35, "6", "64k"),
+                Self::Small => (32, "7", "96k"),
+                Self::Fast => (30, "8", "96k"),
+                Self::Balanced => (28, "6", "128k"),
+                Self::High => (24, "5", "160k"),
+            },
         }
+    }
+
+    /// Return default `(crf, preset, audio_bitrate)` for `libx264`.
+    pub fn defaults(self) -> (u8, &'static str, &'static str) {
+        self.defaults_for(VideoEncoder::Libx264)
     }
 }
 

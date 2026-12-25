@@ -1,5 +1,6 @@
 //! Video compression and trimming engine backed by ffmpeg.
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
@@ -13,7 +14,9 @@ use anyhow::{bail, Context, Result};
 use indicatif::{ProgressBar, ProgressStyle};
 use rayon::prelude::*;
 
-use crate::config::{VideoProfile, VALID_FFMPEG_PRESETS};
+use crate::config::{
+    HwAccel, VideoCodec, VideoEncoder, VideoProfile, VALID_FFMPEG_PRESETS, VALID_NVENC_PRESETS,
+};
 use crate::core::cancel::{is_cancelled, TempFileGuard};
 use crate::core::converter::ConversionStatus;
 use crate::core::files::list_videos;
@@ -21,6 +24,7 @@ use crate::core::safe_delete::move_to_safe_delete;
 
 static VIDEO_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 static FFPROBE_AVAILABLE: OnceLock<bool> = OnceLock::new();
+static AVAILABLE_NVENC_ENCODERS: OnceLock<HashSet<String>> = OnceLock::new();
 
 const ICLI_COMPRESSED_TAG_KEY: &str = "icli_compressed";
 const ICLI_MUTED_TAG_KEY: &str = "icli_muted";
@@ -138,9 +142,73 @@ pub struct TrimRange {
     pub duration_secs: Option<f64>,
 }
 
+fn available_nvenc_encoders() -> &'static HashSet<String> {
+    AVAILABLE_NVENC_ENCODERS.get_or_init(|| {
+        let mut found = HashSet::new();
+        let Ok(output) = Command::new("ffmpeg")
+            .args(["-hide_banner", "-encoders"])
+            .output()
+        else {
+            return found;
+        };
+        if !output.status.success() {
+            return found;
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        for candidate in ["hevc_nvenc", "h264_nvenc", "av1_nvenc"] {
+            if stdout.contains(candidate) {
+                found.insert(candidate.to_string());
+            }
+        }
+        found
+    })
+}
+
+fn cpu_encoder_for(codec: VideoCodec) -> VideoEncoder {
+    match codec {
+        VideoCodec::Hevc => VideoEncoder::Libx265,
+        VideoCodec::H264 => VideoEncoder::Libx264,
+        VideoCodec::Av1 => VideoEncoder::LibSvtAv1,
+    }
+}
+
+fn nvenc_encoder_for(codec: VideoCodec) -> VideoEncoder {
+    match codec {
+        VideoCodec::Hevc => VideoEncoder::HevcNvenc,
+        VideoCodec::H264 => VideoEncoder::H264Nvenc,
+        VideoCodec::Av1 => VideoEncoder::Av1Nvenc,
+    }
+}
+
+/// Resolve the ffmpeg encoder using a caller-supplied NVENC availability check.
+pub fn resolve_encoder_with<F>(codec: VideoCodec, hw: HwAccel, has_nvenc: F) -> VideoEncoder
+where
+    F: Fn(&str) -> bool,
+{
+    match hw {
+        HwAccel::Cpu => cpu_encoder_for(codec),
+        HwAccel::Nvenc => nvenc_encoder_for(codec),
+        HwAccel::Auto => {
+            let gpu = nvenc_encoder_for(codec);
+            if has_nvenc(gpu.ffmpeg_name()) {
+                gpu
+            } else {
+                cpu_encoder_for(codec)
+            }
+        }
+    }
+}
+
+/// Resolve the ffmpeg encoder for the requested codec and hardware acceleration mode.
+pub fn resolve_encoder(codec: VideoCodec, hw: HwAccel) -> VideoEncoder {
+    resolve_encoder_with(codec, hw, |name| available_nvenc_encoders().contains(name))
+}
+
 #[derive(Debug, Clone)]
 pub struct VideoOptions {
     pub profile: VideoProfile,
+    pub codec: VideoCodec,
+    pub hw: HwAccel,
     pub crf: Option<u8>,
     pub preset: Option<String>,
     pub audio_bitrate: Option<String>,
@@ -421,7 +489,7 @@ pub fn build_video_filter(scale_height: Option<u32>) -> Result<String> {
     }
 }
 
-fn validate_options(opts: &VideoOptions) -> Result<(u8, String, String)> {
+fn validate_options(opts: &VideoOptions) -> Result<(VideoEncoder, u8, String, String)> {
     if opts.mute_only {
         if opts.crf.is_some()
             || opts.preset.is_some()
@@ -436,13 +504,22 @@ fn validate_options(opts: &VideoOptions) -> Result<(u8, String, String)> {
         if opts.jobs == 0 {
             bail!("Jobs must be at least 1.");
         }
-        return Ok((0, String::new(), String::new()));
+        return Ok((VideoEncoder::Libx264, 0, String::new(), String::new()));
     }
 
-    let (default_crf, default_preset, default_audio) = opts.profile.defaults();
+    let encoder = resolve_encoder(opts.codec, opts.hw);
+    let (default_crf, default_preset, default_audio) = opts.profile.defaults_for(encoder);
     let crf = opts.crf.unwrap_or(default_crf);
-    if crf > 51 {
-        bail!("CRF must be between 0 and 51, got {crf}.");
+    let max_crf = if encoder == VideoEncoder::LibSvtAv1 {
+        63
+    } else {
+        51
+    };
+    if crf > max_crf {
+        bail!(
+            "CRF/CQ must be between 0 and {max_crf} for {}, got {crf}.",
+            encoder.ffmpeg_name()
+        );
     }
 
     let preset = opts
@@ -451,7 +528,19 @@ fn validate_options(opts: &VideoOptions) -> Result<(u8, String, String)> {
         .unwrap_or(default_preset)
         .trim()
         .to_ascii_lowercase();
-    if !VALID_FFMPEG_PRESETS.contains(&preset.as_str()) {
+    if encoder.is_nvenc() {
+        if !VALID_NVENC_PRESETS.contains(&preset.as_str()) {
+            bail!(
+                "Invalid NVENC preset '{preset}'. Valid presets: {}",
+                VALID_NVENC_PRESETS.join(", ")
+            );
+        }
+    } else if encoder == VideoEncoder::LibSvtAv1 {
+        let valid_av1 = preset.parse::<u8>().is_ok_and(|n| n <= 13);
+        if !valid_av1 {
+            bail!("Invalid SVT-AV1 preset '{preset}'. Expected an integer between 0 and 13.");
+        }
+    } else if !VALID_FFMPEG_PRESETS.contains(&preset.as_str()) {
         bail!(
             "Invalid ffmpeg preset '{preset}'. Valid presets: {}",
             VALID_FFMPEG_PRESETS.join(", ")
@@ -482,12 +571,12 @@ fn validate_options(opts: &VideoOptions) -> Result<(u8, String, String)> {
         bail!("Jobs must be at least 1.");
     }
 
-    Ok((crf, preset, audio_bitrate))
+    Ok((encoder, crf, preset, audio_bitrate))
 }
 
 /// Build ffmpeg CLI arguments for compressing `source` into `output`.
 pub fn build_ffmpeg_args(source: &Path, output: &Path, opts: &VideoOptions) -> Result<Vec<OsString>> {
-    let (crf, preset, audio_bitrate) = validate_options(opts)?;
+    let (encoder, crf, preset, audio_bitrate) = validate_options(opts)?;
 
     let mut args: Vec<OsString> = vec![
         "-hide_banner".into(),
@@ -536,15 +625,49 @@ pub fn build_ffmpeg_args(source: &Path, output: &Path, opts: &VideoOptions) -> R
         args.push(fps.to_string().into());
     }
 
+    if encoder.is_nvenc() {
+        args.extend([
+            "-c:v".into(),
+            encoder.ffmpeg_name().into(),
+            "-preset".into(),
+            preset.into(),
+            "-tune".into(),
+            "hq".into(),
+            "-rc".into(),
+            "vbr".into(),
+            "-cq".into(),
+            crf.to_string().into(),
+            "-b:v".into(),
+            "0".into(),
+            "-spatial-aq".into(),
+            "1".into(),
+            "-temporal-aq".into(),
+            "1".into(),
+            "-rc-lookahead".into(),
+            "32".into(),
+            "-pix_fmt".into(),
+            "yuv420p".into(),
+        ]);
+        if encoder == VideoEncoder::HevcNvenc {
+            args.extend(["-tag:v".into(), "hvc1".into()]);
+        }
+    } else {
+        args.extend([
+            "-c:v".into(),
+            encoder.ffmpeg_name().into(),
+            "-preset".into(),
+            preset.into(),
+            "-crf".into(),
+            crf.to_string().into(),
+            "-pix_fmt".into(),
+            "yuv420p".into(),
+        ]);
+        if encoder == VideoEncoder::Libx265 {
+            args.extend(["-tag:v".into(), "hvc1".into()]);
+        }
+    }
+
     args.extend([
-        "-c:v".into(),
-        "libx264".into(),
-        "-preset".into(),
-        preset.into(),
-        "-crf".into(),
-        crf.to_string().into(),
-        "-pix_fmt".into(),
-        "yuv420p".into(),
         "-map_metadata".into(),
         "0".into(),
         "-movflags".into(),
@@ -980,6 +1103,8 @@ mod tests {
     fn default_opts() -> VideoOptions {
         VideoOptions {
             profile: VideoProfile::Tiny,
+            codec: VideoCodec::H264,
+            hw: HwAccel::Cpu,
             crf: None,
             preset: None,
             audio_bitrate: None,
@@ -1220,6 +1345,69 @@ mod tests {
 
         opts.fps = Some(30);
         assert!(build_ffmpeg_args(Path::new("a.mp4"), Path::new("b.mp4"), &opts).is_err());
+    }
+
+    #[test]
+    fn resolves_encoder_with_auto_fallback() {
+        assert_eq!(
+            resolve_encoder_with(VideoCodec::Hevc, HwAccel::Auto, |n| n == "hevc_nvenc"),
+            VideoEncoder::HevcNvenc
+        );
+        assert_eq!(
+            resolve_encoder_with(VideoCodec::Hevc, HwAccel::Auto, |_| false),
+            VideoEncoder::Libx265
+        );
+        assert_eq!(
+            resolve_encoder_with(VideoCodec::Av1, HwAccel::Auto, |n| n == "hevc_nvenc"),
+            VideoEncoder::LibSvtAv1
+        );
+        assert_eq!(
+            resolve_encoder_with(VideoCodec::H264, HwAccel::Cpu, |_| true),
+            VideoEncoder::Libx264
+        );
+        assert_eq!(
+            resolve_encoder_with(VideoCodec::Hevc, HwAccel::Nvenc, |_| false),
+            VideoEncoder::HevcNvenc
+        );
+    }
+
+    #[test]
+    fn builds_ffmpeg_args_for_hevc_nvenc_and_cpu_codecs() {
+        let mut opts = default_opts();
+        opts.codec = VideoCodec::Hevc;
+        opts.hw = HwAccel::Nvenc;
+        let args: Vec<String> =
+            build_ffmpeg_args(Path::new("in.mp4"), Path::new("out.mp4"), &opts)
+                .unwrap()
+                .into_iter()
+                .map(|s| s.to_string_lossy().into_owned())
+                .collect();
+        assert!(args.contains(&"hevc_nvenc".to_string()));
+        assert!(args.contains(&"p7".to_string()));
+        assert!(args.contains(&"32".to_string()));
+        assert!(args.contains(&"hvc1".to_string()));
+
+        opts.hw = HwAccel::Cpu;
+        let x265_args: Vec<String> =
+            build_ffmpeg_args(Path::new("in.mp4"), Path::new("out.mp4"), &opts)
+                .unwrap()
+                .into_iter()
+                .map(|s| s.to_string_lossy().into_owned())
+                .collect();
+        assert!(x265_args.contains(&"libx265".to_string()));
+        assert!(x265_args.contains(&"slow".to_string()));
+        assert!(x265_args.contains(&"hvc1".to_string()));
+
+        opts.codec = VideoCodec::Av1;
+        let av1_args: Vec<String> =
+            build_ffmpeg_args(Path::new("in.mp4"), Path::new("out.mp4"), &opts)
+                .unwrap()
+                .into_iter()
+                .map(|s| s.to_string_lossy().into_owned())
+                .collect();
+        assert!(av1_args.contains(&"libsvtav1".to_string()));
+        assert!(av1_args.contains(&"35".to_string()));
+        assert!(av1_args.contains(&"6".to_string()));
     }
 
     #[test]

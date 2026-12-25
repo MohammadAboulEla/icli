@@ -6,7 +6,7 @@ use anyhow::{bail, Result};
 use clap::Args;
 use owo_colors::OwoColorize;
 
-use crate::config::{VideoProfile, DEFAULT_VIDEO_MUTE_SUFFIX, DEFAULT_VIDEO_SUFFIX};
+use crate::config::{HwAccel, VideoCodec, VideoProfile, DEFAULT_VIDEO_MUTE_SUFFIX, DEFAULT_VIDEO_SUFFIX};
 use crate::core::converter::ConversionStatus;
 use crate::core::explorer::get_selected_videos;
 use crate::core::files::resolve_video_path;
@@ -24,6 +24,8 @@ Examples:
   icli video input --from 1:10 --to 2:05       # Trim using MM:SS timestamps
   icli video input -t 42 -p small              # Trim first 42s with faster preset
   icli video -a -r -o ./out -c --stats         # Compress all recursively and move originals
+  icli video input --codec h264                # Force H.264 for maximum compatibility
+  icli video input --hw cpu --codec av1        # Encode AV1 on CPU with libsvtav1
   icli video input --scale 720 --dry-run       # Preview the ffmpeg command without running";
 
 #[derive(Debug, Args)]
@@ -44,11 +46,19 @@ pub struct VideoArgs {
     #[arg(short = 'p', long, value_enum, default_value_t = VideoProfile::Tiny)]
     pub profile: VideoProfile,
 
-    /// Override libx264 CRF quality (0-51, lower is higher quality).
+    /// Video codec: hevc (default), h264, or av1.
+    #[arg(long, value_enum, default_value_t = VideoCodec::Hevc)]
+    pub codec: VideoCodec,
+
+    /// Hardware acceleration: auto (default), nvenc, or cpu.
+    #[arg(long, value_enum, default_value_t = HwAccel::Auto)]
+    pub hw: HwAccel,
+
+    /// Override CRF/CQ quality (0-51, or 0-63 for AV1; lower is higher quality).
     #[arg(long)]
     pub crf: Option<u8>,
 
-    /// Override ffmpeg x264 speed preset (e.g. fast, medium, slow, veryslow).
+    /// Override encoder speed preset (e.g. p4..p7 for NVENC, fast..veryslow for x264/x265, 0..13 for SVT-AV1).
     #[arg(long)]
     pub preset: Option<String>,
 
@@ -217,6 +227,8 @@ pub fn run_video(args: VideoArgs) -> Result<()> {
 
     let opts = VideoOptions {
         profile: args.profile,
+        codec: args.codec,
+        hw: args.hw,
         crf: args.crf,
         preset: args.preset,
         audio_bitrate: args.audio_bitrate,
