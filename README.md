@@ -1,0 +1,76 @@
+# icli (Rust)
+
+A clean, fast, multi-purpose personal CLI toolkit written in Rust for image conversion, video compression/trimming/muting, safe cleanup, and collision-safe renaming.
+
+## Features
+
+- **Image conversion:** Multi-threaded batch conversion (`rayon` by default, tunable via `-j` / `--jobs`), automatic EXIF orientation correction, JPG/PNG/WEBP output, and true `--lossless` WEBP via `libwebp`.
+- **Video compression & trimming (`ffmpeg`):** Profiles (`tiny`, `small`, `fast`, `balanced`, `high`), flexible trimming (`--trim`, `--from`/`--to`, `-t`), automatic even-dimension rounding for `libx264` + `yuv420p`, downscale-only `--scale`, instant stream-copy audio removal (`-m` / `--mute`), and MP4 metadata tags (`icli_compressed=1`, `icli_muted=1`) with `--force` override.
+- **Safe cleanup (`safe_to_delete`):** `-c` / `--clear-original` and `icli clean` move superseded originals (images, videos, or rename logs) into a `safe_to_delete` folder without permanently deleting them.
+- **Collision-safe renaming:** Sequential (`seq`), random (`random`), and suffix stripping (`strip`) across `images`, `videos`, or `all` via `--type` / `-t`, with multi-step undo history (`.icli_rename_log.json`).
+- **Windows integration & UX:** Native File Explorer selection lookup (`-s` / `--selected`) via COM, progress bars (`indicatif`), `--dry-run` previews, and `--stats` size-savings reports.
+
+## Video Profiles
+
+| Profile | CRF | Preset | Audio Bitrate | Notes |
+| --- | --- | --- | --- | --- |
+| `tiny` *(default)* | `28` | `veryslow` | `64k` | Maximum compression for short clips & screen recordings |
+| `small` | `28` | `slow` | `96k` | Similar size to `tiny`, noticeably faster |
+| `fast` | `26` | `fast` | `96k` | Quick compression for long videos or big folders |
+| `balanced` | `23` | `medium` | `128k` | Good everyday quality and file size |
+| `high` | `19` | `slow` | `160k` | High visual quality |
+
+## Commands
+
+```powershell
+# Convert images
+icli convert webp                                      # Convert all images in current folder
+icli convert jpg -n photo -q 90                        # Convert one image with quality 90
+icli convert webp -s -q 100                            # Convert selected file(s) in Explorer
+icli convert webp -d ./photos -o ./out -r -j 4 --stats # Limit workers and show savings
+
+# Image shorthands
+icli jpg photo                                         # Convert photo.* to JPG (default q=95)
+icli jpg -a -d ./photos -o ./out -r -c                 # Convert recursively, move originals to safe_to_delete
+icli webp photo                                        # Convert photo.* to WEBP (default q=90)
+icli webp photo --lossless                             # True lossless WEBP
+
+# Video compression, trimming, and muting (requires ffmpeg in PATH)
+icli video -s -n                                       # Compress selected video(s) without audio
+icli video -s -m                                       # Remove audio only (instant stream copy)
+icli video input --trim 10-20                          # Trim from 10s to 20s and compress
+icli video input --from 1:10 --to 2:05                 # Trim using MM:SS timestamps
+icli video input -t 42 -p small                        # Trim first 42s with faster preset
+icli video -a -r -o ./out -c --stats                   # Compress all recursively and move originals
+icli video input --scale 720 --dry-run                 # Preview the ffmpeg command without running
+icli video -a --force                                  # Re-process even if already tagged/suffixed
+
+# Clean (move superseded files to safe_to_delete)
+icli clean --dry-run                                   # Preview images that already have .webp copies
+icli clean -d ./photos -r --stats                      # Move converted image originals recursively
+icli clean jpg -d ./photos                             # Move originals with .jpg copies
+icli clean video -r --stats                            # Move videos with *_compressed.mp4 copies
+icli clean video --suffix _muted -r --dry-run          # Preview videos with *_muted.mp4 copies
+icli clean --logs -r --dry-run                         # Preview rename log files recursively
+
+# Rename & undo
+icli rename seq vacation                               # Rename images as vacation_0001.*, skipping existing
+icli rename seq -t videos -r                           # Rename videos as vid_0001.mp4 recursively
+icli rename random -t videos -l 8                      # Rename videos with 8-char random IDs
+icli rename random -t all -r --dry-run                 # Preview random IDs for images and videos
+icli rename strip _compressed -r --dry-run             # Preview removing _compressed from videos
+icli rename strip _muted -r                            # Remove _muted suffix from videos
+icli rename undo                                       # Restore the last rename batch
+```
+
+## Requirements
+
+- `ffmpeg` available in `PATH` (only required for `icli video`).
+
+## Build & Install
+
+```powershell
+cargo test
+cargo build --release
+cargo install --path .
+```

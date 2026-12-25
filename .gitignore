@@ -1,0 +1,13 @@
+# Build artifacts
+/target/
+*.pdb
+
+# Local archives and temp files
+*.7z
+safe_to_delete/
+.icli_rename_log.json
+rename_log.json
+
+# OS metadata
+Thumbs.db
+.DS_Store
